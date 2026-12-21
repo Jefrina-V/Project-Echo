@@ -1,0 +1,6 @@
+{
+  "name": "Project Echo",
+  "description": "Predict. Simulate. Diagnose. Repair. Learn. An AI-powered self-healing software platform with anomaly detection, failure prediction, digital twin simulation, root-cause analysis, code-fix generation, and sandboxed regression testing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
