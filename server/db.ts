@@ -547,6 +547,7 @@ console.log('PASS: bounded cache cap enforced at ' + cache.size);`,
       { id: 'aud_3', timestamp: iso(7), actor: 'Alex Rivera', role: 'admin', action: 'deployment.queued', resource: 'dep_seed_1', detail: 'Queued code fix fix_seed_1 for mandatory human approval.' },
       { id: 'aud_4', timestamp: iso(60 * 13 + 15), actor: 'Alex Rivera', role: 'admin', action: 'deployment.approved', resource: 'dep_seed_2', detail: 'Approved and deployed bounded cache patch (PR #39).' },
     ],
+    spans: [],
   };
 }
 
@@ -563,6 +564,9 @@ class EchoStore {
         const raw = fs.readFileSync(DB_FILE, 'utf8');
         const parsed = JSON.parse(raw) as EchoDatabase;
         if (parsed && parsed.schemaVersion === 1 && Array.isArray(parsed.projects)) {
+          if (!Array.isArray(parsed.spans)) {
+            parsed.spans = [];
+          }
           return parsed;
         }
       }

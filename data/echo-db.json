@@ -9,7 +9,7 @@
       "role": "admin",
       "team": "Core Reliability",
       "createdAt": "2026-11-27T11:34:38.908Z",
-      "lastLoginAt": "2026-12-22T11:13:28.608Z",
+      "lastLoginAt": "2026-12-22T13:19:44.244Z",
       "preferences": {
         "theme": "light",
         "mood": "sakura",
@@ -2171,6 +2171,16 @@
   ],
   "auditLogs": [
     {
+      "id": "aud_8c5d517b",
+      "timestamp": "2026-12-22T13:19:44.245Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "auth.demo_login",
+      "resource": "alex@projectecho.dev",
+      "detail": "Entered interactive demo workspace.",
+      "ip": "127.0.0.1"
+    },
+    {
       "id": "aud_e865915f",
       "timestamp": "2026-12-22T11:13:30.850Z",
       "actor": "Alex Rivera",
@@ -2606,5 +2616,6 @@
       "resource": "dep_seed_2",
       "detail": "Approved and deployed bounded cache patch (PR #39)."
     }
-  ]
+  ],
+  "spans": []
 }

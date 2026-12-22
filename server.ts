@@ -42,13 +42,14 @@ import {
 } from './server/ai/geminiService.ts';
 import { simulateDigitalTwinFailure } from './server/services/digitalTwin.ts';
 import { runCodeInSandbox } from './server/services/sandboxRunner.ts';
+import { invalidateTimeMachineCache, reconstructIncidentTimeline } from './server/services/timeMachine.ts';
 import {
   fetchGitHubCommits,
   fetchGitHubRepoContext,
   fetchGitHubRepos,
   type GitHubRepoContext,
 } from './server/integrations/github.ts';
-import type { IncidentSeverity, IncidentStatus, LogEntry, LogLevel, MetricPoint, SimulationScenario } from './server/types.ts';
+import type { IncidentSeverity, IncidentStatus, LogEntry, LogLevel, MetricPoint, OtelSpan, SimulationScenario } from './server/types.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const app = express();
@@ -1655,6 +1656,132 @@ app.get('/api/analytics', requireAuth, (req, res) => {
     byService,
     trend,
   });
+});
+
+// ---------- INCIDENT TIME MACHINE ----------
+app.get('/api/time-machine/reconstruct', requireAuth, (req, res) => {
+  const projectId = String(req.query.projectId || 'all');
+  const forceRefresh = req.query.refresh === 'true';
+  let incidentId = String(req.query.incidentId || '');
+
+  if (!incidentId) {
+    const candidates = db.data.incidents
+      .filter((i) => projectId === 'all' || i.projectId === projectId)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    incidentId = candidates[0]?.id || '';
+  }
+
+  if (!incidentId) {
+    res.status(404).json({ error: 'No incidents found for this project yet. Scan a connected repo or log an incident first.' });
+    return;
+  }
+
+  const snapshot = reconstructIncidentTimeline(incidentId, projectId, forceRefresh);
+  if (!snapshot) {
+    res.status(404).json({ error: 'Incident not found for reconstruction.' });
+    return;
+  }
+  res.json({ snapshot });
+});
+
+app.post('/api/time-machine/ingest-spans', requireAuth, (req: AuthedRequest, res) => {
+  const body = req.body as {
+    projectId?: string;
+    incidentId?: string;
+    spans?: Array<{
+      traceId?: string;
+      spanId?: string;
+      parentSpanId?: string;
+      serviceId?: string;
+      serviceName?: string;
+      operation?: string;
+      kind?: 'SERVER' | 'CLIENT' | 'INTERNAL';
+      timestamp?: string;
+      startOffsetMs?: number;
+      durationMs?: number;
+      status?: 'OK' | 'WARNING' | 'ERROR';
+      attributes?: Record<string, string | number | boolean>;
+    }>;
+  };
+
+  const projectId = body.projectId || db.data.projects[0]?.id;
+  if (!projectId) {
+    res.status(400).json({ error: 'projectId is required.' });
+    return;
+  }
+  if (!Array.isArray(body.spans) || body.spans.length === 0) {
+    res.status(400).json({ error: 'Provide at least one OpenTelemetry span in spans[].' });
+    return;
+  }
+
+  if (!Array.isArray(db.data.spans)) {
+    db.data.spans = [];
+  }
+
+  const validKinds = new Set(['SERVER', 'CLIENT', 'INTERNAL']);
+  const validStatuses = new Set(['OK', 'WARNING', 'ERROR']);
+  const created: OtelSpan[] = [];
+
+  for (const raw of body.spans.slice(0, 50)) {
+    const operation = String(raw.operation || '').trim();
+    if (!operation) continue;
+    const span: OtelSpan = {
+      id: `otel_${crypto.randomBytes(4).toString('hex')}`,
+      projectId,
+      incidentId: body.incidentId || undefined,
+      traceId: String(raw.traceId || `tr_${crypto.randomBytes(6).toString('hex')}`).slice(0, 64),
+      spanId: String(raw.spanId || `sp_${crypto.randomBytes(4).toString('hex')}`).slice(0, 32),
+      parentSpanId: raw.parentSpanId ? String(raw.parentSpanId).slice(0, 32) : undefined,
+      serviceId: String(raw.serviceId || 'svc_ingested').slice(0, 64),
+      serviceName: String(raw.serviceName || 'External Service').slice(0, 80),
+      operation: operation.slice(0, 140),
+      kind: raw.kind && validKinds.has(raw.kind) ? raw.kind : 'SERVER',
+      timestamp: raw.timestamp && !Number.isNaN(new Date(raw.timestamp).getTime()) ? new Date(raw.timestamp).toISOString() : new Date().toISOString(),
+      startOffsetMs: Math.max(0, Math.min(60_000, Math.round(Number(raw.startOffsetMs) || 0))),
+      durationMs: Math.max(1, Math.min(60_000, Math.round(Number(raw.durationMs) || 120))),
+      status: raw.status && validStatuses.has(raw.status) ? raw.status : 'OK',
+      attributes:
+        raw.attributes && typeof raw.attributes === 'object' && !Array.isArray(raw.attributes)
+          ? Object.fromEntries(
+              Object.entries(raw.attributes)
+                .filter(([, v]) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')
+                .slice(0, 20)
+                .map(([k, v]) => [k.slice(0, 64), typeof v === 'string' ? v.slice(0, 180) : v])
+            )
+          : {},
+      source: 'ingested',
+    };
+    db.data.spans.push(span);
+    created.push(span);
+  }
+
+  if (created.length === 0) {
+    res.status(400).json({ error: 'Each span must include an operation name.' });
+    return;
+  }
+
+  if (db.data.spans.length > 300) {
+    db.data.spans = db.data.spans.slice(db.data.spans.length - 300);
+  }
+
+  invalidateTimeMachineCache(projectId);
+  db.recordAudit(
+    req.session!.name,
+    req.session!.role,
+    'timemachine.spans_ingested',
+    projectId,
+    `Ingested ${created.length} OpenTelemetry span(s).`,
+    req.ip
+  );
+  db.save();
+
+  res.status(201).json({ count: created.length, spans: created });
+});
+
+app.post('/api/time-machine/clear-cache', requireAuth, (req, res) => {
+  const { projectId } = req.body as { projectId?: string };
+  invalidateTimeMachineCache(projectId);
+  res.json({ cleared: true });
 });
 
 // ---------- SETTINGS & AUDIT ----------

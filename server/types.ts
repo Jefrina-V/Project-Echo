@@ -347,6 +347,127 @@ export interface ResetTokenRecord {
   expiresAt: number;
 }
 
+export interface OtelSpan {
+  id: string;
+  projectId: string;
+  incidentId?: string;
+  traceId: string;
+  spanId: string;
+  parentSpanId?: string;
+  serviceId: string;
+  serviceName: string;
+  operation: string;
+  kind: 'SERVER' | 'CLIENT' | 'INTERNAL';
+  timestamp: string;
+  startOffsetMs: number;
+  durationMs: number;
+  status: 'OK' | 'WARNING' | 'ERROR';
+  attributes: Record<string, string | number | boolean>;
+  source: 'ingested' | 'reconstructed';
+}
+
+export type TimeMachineEventPhase = 'before' | 'warning' | 'during' | 'after';
+export type TimeMachineEventCategory = 'deployment' | 'commit' | 'metric' | 'log' | 'trace' | 'incident';
+
+export interface TimeMachineMetricSnapshot {
+  cpuPct: number;
+  memoryPct: number;
+  apiLatencyMs: number;
+  dbLatencyMs: number;
+  errorRatePct: number;
+  requestRateRps: number;
+  dbPoolUsedPct: number;
+}
+
+export interface TimeMachineEvent {
+  id: string;
+  timestamp: string;
+  relativeLabel: string;
+  phase: TimeMachineEventPhase;
+  category: TimeMachineEventCategory;
+  severity: 'healthy' | 'info' | 'warning' | 'error' | 'critical';
+  serviceName: string;
+  title: string;
+  detail: string;
+  traceId?: string;
+  isEarliestWarning?: boolean;
+  metricSnapshot: TimeMachineMetricSnapshot;
+}
+
+export interface StateComparisonMetric {
+  key: string;
+  label: string;
+  unit: string;
+  healthyValue: number;
+  failedValue: number;
+  deltaPct: number;
+  status: 'improved' | 'stable' | 'degraded' | 'critical';
+}
+
+export interface TimeMachineServiceStep {
+  step: number;
+  serviceId: string;
+  serviceName: string;
+  kind: ServiceNode['kind'];
+  status: ServiceStatus;
+  baselineLatencyMs: number;
+  peakLatencyMs: number;
+  errorRatePct: number;
+  offsetLabel: string;
+  summary: string;
+}
+
+export interface TimeMachineSnapshot {
+  incident: Incident;
+  project: {
+    id: string;
+    name: string;
+    repoFullName?: string;
+    repoBranch?: string;
+  };
+  earliestWarning: TimeMachineEvent | null;
+  warningLeadMinutes: number;
+  healthyState: {
+    timestamp: string;
+    commitSha: string;
+    label: string;
+    metrics: TimeMachineMetricSnapshot;
+  };
+  failedState: {
+    timestamp: string;
+    commitSha: string;
+    label: string;
+    metrics: TimeMachineMetricSnapshot;
+  };
+  comparison: StateComparisonMetric[];
+  events: TimeMachineEvent[];
+  traces: OtelSpan[];
+  serviceSequence: TimeMachineServiceStep[];
+  metricSeries: Array<{
+    timestamp: string;
+    label: string;
+    apiLatencyMs: number;
+    dbLatencyMs: number;
+    errorRatePct: number;
+    cpuPct: number;
+    memoryPct: number;
+    requestRateRps: number;
+    dbPoolUsedPct: number;
+    eventIndex: number;
+  }>;
+  windowMeta: {
+    startTime: string;
+    endTime: string;
+    totalEvents: number;
+    logCount: number;
+    traceCount: number;
+    metricCount: number;
+    deployCount: number;
+    cacheHit: boolean;
+    generatedAt: string;
+  };
+}
+
 export interface EchoDatabase {
   schemaVersion: number;
   users: User[];
@@ -366,4 +487,5 @@ export interface EchoDatabase {
   deployments: DeploymentRecord[];
   notifications: NotificationItem[];
   auditLogs: AuditLogEntry[];
+  spans?: OtelSpan[];
 }

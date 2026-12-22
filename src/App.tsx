@@ -12,6 +12,7 @@ import { GitHubPage } from './pages/GitHubPage';
 import { MonitoringPage } from './pages/MonitoringPage';
 import { IncidentsPage } from './pages/IncidentsPage';
 import { LogsPage } from './pages/LogsPage';
+import { TimeMachinePage } from './pages/TimeMachinePage';
 import { RcaPage } from './pages/RcaPage';
 import { CodeFixPage } from './pages/CodeFixPage';
 import { DigitalTwinPage } from './pages/DigitalTwinPage';
@@ -61,6 +62,7 @@ export default function App() {
               <Route path="/monitoring" element={<ProtectedRoute><MonitoringPage /></ProtectedRoute>} />
               <Route path="/incidents" element={<ProtectedRoute><IncidentsPage /></ProtectedRoute>} />
               <Route path="/logs" element={<ProtectedRoute><LogsPage /></ProtectedRoute>} />
+              <Route path="/time-machine" element={<ProtectedRoute><TimeMachinePage /></ProtectedRoute>} />
               <Route path="/rca" element={<ProtectedRoute><RcaPage /></ProtectedRoute>} />
               <Route path="/code-fix" element={<ProtectedRoute><CodeFixPage /></ProtectedRoute>} />
               <Route path="/digital-twin" element={<ProtectedRoute><DigitalTwinPage /></ProtectedRoute>} />

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { Github, Plus, Search, SearchCode, ShieldAlert } from 'lucide-react';
+import { Github, History, Plus, Search, SearchCode, ShieldAlert } from 'lucide-react';
 import { AppShell } from '../layouts/AppShell';
 import { EchoWindow } from '../components/EchoWindow';
 import { EchoButton, EchoModal, EmptyState, SeverityText } from '../components/EchoUI';
@@ -296,11 +296,16 @@ export function IncidentsPage() {
               </div>
 
               <div className="flex flex-wrap gap-2">
+                <Link to={`/time-machine?incidentId=${selected.id}`}>
+                  <EchoButton size="sm" variant="secondary">
+                    <History className="w-3.5 h-3.5" /> Time Machine
+                  </EchoButton>
+                </Link>
                 <Link to="/rca">
                   <EchoButton size="sm">Run AI RCA</EchoButton>
                 </Link>
                 <Link to="/code-fix">
-                  <EchoButton size="sm" variant="secondary">Generate Fix</EchoButton>
+                  <EchoButton size="sm" variant="ghost">Generate Fix</EchoButton>
                 </Link>
                 {selected.status === 'resolved' && (
                   <Link to="/test-creator">

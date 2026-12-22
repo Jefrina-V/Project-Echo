@@ -11,6 +11,7 @@ import {
   FolderKanban,
   GitBranch,
   Github,
+  History,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -45,6 +46,7 @@ const NAV_GROUPS: NavGroup[] = [
       { to: '/monitoring', label: 'Live Monitoring', icon: <Activity className="w-4 h-4" /> },
       { to: '/incidents', label: 'Incidents', icon: <ShieldAlert className="w-4 h-4" /> },
       { to: '/logs', label: 'Log Explorer', icon: <ScrollText className="w-4 h-4" /> },
+      { to: '/time-machine', label: 'Time Machine', icon: <History className="w-4 h-4" /> },
     ],
   },
   {
