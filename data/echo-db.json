@@ -9,7 +9,7 @@
       "role": "admin",
       "team": "Core Reliability",
       "createdAt": "2026-11-27T11:34:38.908Z",
-      "lastLoginAt": "2026-12-21T16:24:24.800Z",
+      "lastLoginAt": "2026-12-22T11:13:28.608Z",
       "preferences": {
         "theme": "light",
         "mood": "sakura",
@@ -2170,6 +2170,326 @@
     }
   ],
   "auditLogs": [
+    {
+      "id": "aud_e865915f",
+      "timestamp": "2026-12-22T11:13:30.850Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "github.repo_analyzed",
+      "resource": "Jefrina-V/Project-Echo",
+      "detail": "Scanned 5 files on branch main (rule-based-fallback).",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_4c018042",
+      "timestamp": "2026-12-22T11:13:29.120Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "github.connected",
+      "resource": "Jefrina-V/Project-Echo",
+      "detail": "Connected repository (live mode) to project proj_a1740a9f.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_bba973e4",
+      "timestamp": "2026-12-22T11:13:28.610Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "auth.demo_login",
+      "resource": "alex@projectecho.dev",
+      "detail": "Entered interactive demo workspace.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_5567ca98",
+      "timestamp": "2026-12-22T10:59:49.089Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "auth.demo_login",
+      "resource": "alex@projectecho.dev",
+      "detail": "Entered interactive demo workspace.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_9e33ad7d",
+      "timestamp": "2026-12-22T10:36:05.961Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "deployment.rollback",
+      "resource": "dep_5b1b552c",
+      "detail": "Rolled back to previous verified release commit.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_1f2045e4",
+      "timestamp": "2026-12-22T10:36:05.957Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "deployment.deploy",
+      "resource": "dep_5b1b552c",
+      "detail": "Deployed after approval and sandbox verification.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_df80df3c",
+      "timestamp": "2026-12-22T10:36:05.950Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "deployment.approve",
+      "resource": "dep_5b1b552c",
+      "detail": "Human review completed and approved.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_328f381a",
+      "timestamp": "2026-12-22T10:36:05.932Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "code_fix.queued_pr",
+      "resource": "fix_61d0debe",
+      "detail": "Queued PR #44 for review.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_c75b8a8a",
+      "timestamp": "2026-12-22T10:36:05.926Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "code_fix.generated",
+      "resource": "fix_61d0debe",
+      "detail": "Source=rule-based-fallback",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_9341bc00",
+      "timestamp": "2026-12-22T10:36:05.784Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "github.disconnected",
+      "resource": "Jefrina-V/Project-Echo",
+      "detail": "Disconnected GitHub repository.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_649308f5",
+      "timestamp": "2026-12-22T10:36:05.777Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "github.connected",
+      "resource": "Jefrina-V/Project-Echo",
+      "detail": "Connected repository (live mode) to project proj_9683bbec.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_3b22adeb",
+      "timestamp": "2026-12-22T10:36:05.269Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "auth.demo_login",
+      "resource": "alex@projectecho.dev",
+      "detail": "Entered interactive demo workspace.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_0cdeb0cc",
+      "timestamp": "2026-12-22T10:33:31.901Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "github.disconnected",
+      "resource": "Jefrina-V/Project-Echo",
+      "detail": "Disconnected GitHub repository.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_aed0bdd0",
+      "timestamp": "2026-12-22T10:33:31.896Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "github.updated",
+      "resource": "Jefrina-V/Project-Echo",
+      "detail": "Switched branch to main.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_e01975ba",
+      "timestamp": "2026-12-22T10:33:31.891Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "github.updated",
+      "resource": "Jefrina-V/Project-Echo",
+      "detail": "Switched branch to main.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_c0c038d5",
+      "timestamp": "2026-12-22T10:33:30.690Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "test.updated",
+      "resource": "test_0b955928",
+      "detail": "Approval status: approved.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_089b7e36",
+      "timestamp": "2026-12-22T10:33:30.686Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "test.generated",
+      "resource": "test_0b955928",
+      "detail": "Generated regression test for inc_bebe0262 (rule-based-fallback).",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_00d3e516",
+      "timestamp": "2026-12-22T10:33:30.608Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "deployment.rollback",
+      "resource": "dep_24b2e328",
+      "detail": "Rolled back to previous verified release commit.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_06f40514",
+      "timestamp": "2026-12-22T10:33:30.605Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "deployment.deploy",
+      "resource": "dep_24b2e328",
+      "detail": "Deployed after approval and sandbox verification.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_432be9ed",
+      "timestamp": "2026-12-22T10:33:30.600Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "deployment.approve",
+      "resource": "dep_24b2e328",
+      "detail": "Human review completed and approved.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_dfade9da",
+      "timestamp": "2026-12-22T10:33:30.593Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "code_fix.queued_pr",
+      "resource": "fix_4b957382",
+      "detail": "Queued PR #43 for review.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_a761fbed",
+      "timestamp": "2026-12-22T10:33:30.588Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "code_fix.generated",
+      "resource": "fix_4b957382",
+      "detail": "Source=rule-based-fallback",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_b6ac1bf9",
+      "timestamp": "2026-12-22T10:33:30.490Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "rca.generated",
+      "resource": "inc_bebe0262",
+      "detail": "Source=rule-based-fallback",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_3043b5c8",
+      "timestamp": "2026-12-22T10:33:30.278Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "prediction.run",
+      "resource": "proj_14bfbeeb",
+      "detail": "Isolation Forest risk=38% (moderate).",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_a5c24f5c",
+      "timestamp": "2026-12-22T10:33:30.223Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "incident.updated",
+      "resource": "inc_bebe0262",
+      "detail": "Status=resolved, Assignee=Maya Patel",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_b060c8d7",
+      "timestamp": "2026-12-22T10:33:30.219Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "incident.updated",
+      "resource": "inc_bebe0262",
+      "detail": "Status=investigating, Assignee=Maya Patel",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_b1778182",
+      "timestamp": "2026-12-22T10:33:30.213Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "incident.updated",
+      "resource": "inc_bebe0262",
+      "detail": "Status=investigating, Assignee=Alex Rivera",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_91a69466",
+      "timestamp": "2026-12-22T10:33:30.203Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "monitoring.scenario",
+      "resource": "normal",
+      "detail": "Switched simulated telemetry generator to \"normal\".",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_bb03ff89",
+      "timestamp": "2026-12-22T10:33:30.199Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "monitoring.scenario",
+      "resource": "traffic_spike",
+      "detail": "Switched simulated telemetry generator to \"traffic_spike\".",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_69d65900",
+      "timestamp": "2026-12-22T10:33:30.148Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "auth.demo_login",
+      "resource": "alex@projectecho.dev",
+      "detail": "Entered interactive demo workspace.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_5ed26474",
+      "timestamp": "2026-12-22T09:02:26.632Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "github.connected",
+      "resource": "Jefrina-V/Project-Echo",
+      "detail": "Connected repository (live mode) to project proj_b7243480.",
+      "ip": "127.0.0.1"
+    },
+    {
+      "id": "aud_6911b7a0",
+      "timestamp": "2026-12-22T09:02:26.044Z",
+      "actor": "Alex Rivera",
+      "role": "admin",
+      "action": "auth.demo_login",
+      "resource": "alex@projectecho.dev",
+      "detail": "Entered interactive demo workspace.",
+      "ip": "127.0.0.1"
+    },
     {
       "id": "aud_ba81e404",
       "timestamp": "2026-12-21T16:24:24.897Z",

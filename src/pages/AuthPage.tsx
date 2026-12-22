@@ -5,7 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { api, extractErrorMessage } from '../services/api';
 import { EchoWindow } from '../components/EchoWindow';
 import { EchoMascot } from '../components/EchoMascot';
-import { EchoButton, SourceBanner } from '../components/EchoUI';
+import { EchoButton } from '../components/EchoUI';
 import { GitHubOAuthButton } from '../components/GitHubOAuthButton';
 import { EchoBrandMark, MoodThemeBar } from '../components/MoodThemeBar';
 
@@ -97,11 +97,11 @@ export function AuthPage() {
               size={84}
             />
             <h1 className="font-display font-bold text-3xl text-[var(--echo-text)]">
-              Welcome back to Project Echo
+              Welcome to Project Echo
             </h1>
             <p className="text-sm text-[var(--echo-muted)] leading-relaxed">
-              Sign in to monitor your services, run digital twin simulations, analyze incidents with AI, and approve
-              sandbox-verified fixes.
+              Sign in with GitHub or email to connect your repository, scan real code and commits, predict failure
+              risks early, generate AI root-cause fixes, and verify tests in an isolated sandbox.
             </p>
             <div className="space-y-2">
               <EchoButton variant="mint" onClick={handleDemo} disabled={busy} className="w-full sm:w-auto">
@@ -290,10 +290,6 @@ export function AuthPage() {
               </form>
 
               <div className="mt-5 pt-4 border-t-2 border-[var(--echo-border-soft)] space-y-3">
-                <SourceBanner
-                  title="GitHub OAuth"
-                  detail="Uses server-side GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET stored in Settings > Secrets. Opens GitHub directly in a secure popup."
-                />
                 <GitHubOAuthButton
                   label="Continue with GitHub"
                   className="w-full"

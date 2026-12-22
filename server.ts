@@ -35,14 +35,20 @@ import {
 import { IsolationForest, normalizeFeatures } from './server/ml/isolationForest.ts';
 import { runFailurePrediction } from './server/ml/predictionEngine.ts';
 import {
+  analyzeConnectedRepository,
   generateCodeFix,
   generateRegressionTest,
   generateRootCauseAnalysis,
 } from './server/ai/geminiService.ts';
 import { simulateDigitalTwinFailure } from './server/services/digitalTwin.ts';
 import { runCodeInSandbox } from './server/services/sandboxRunner.ts';
-import { fetchGitHubCommits, fetchGitHubRepos } from './server/integrations/github.ts';
-import type { IncidentSeverity, IncidentStatus, LogLevel, MetricPoint, SimulationScenario } from './server/types.ts';
+import {
+  fetchGitHubCommits,
+  fetchGitHubRepoContext,
+  fetchGitHubRepos,
+  type GitHubRepoContext,
+} from './server/integrations/github.ts';
+import type { IncidentSeverity, IncidentStatus, LogEntry, LogLevel, MetricPoint, SimulationScenario } from './server/types.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const app = express();
@@ -537,7 +543,8 @@ app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
 });
 
 app.post('/api/auth/github/disconnect', (req, res) => {
-  if (!isAllowedRequestOrigin(req.headers.origin)) {
+  const reqHost = (req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+  if (req.headers.origin && !isAllowedRequestOrigin(req.headers.origin, reqHost)) {
     res.status(403).json({ error: 'Forbidden origin' });
     return;
   }
@@ -774,17 +781,19 @@ app.get('/api/github/status', requireAuth, async (req, res) => {
 });
 
 app.post('/api/github/connect', requireAuth, async (req: AuthedRequest, res) => {
-  const { projectId, repoFullName, branch } = req.body as {
+  const { projectId, repoFullName, branch, defaultBranch } = req.body as {
     projectId?: string;
     repoFullName?: string;
     branch?: string;
+    defaultBranch?: string;
   };
   if (!projectId || !repoFullName) {
     res.status(400).json({ error: 'projectId and repoFullName are required.' });
     return;
   }
   const oauthToken = getRequestOAuthToken(req);
-  const selectedBranch = branch || 'main';
+  const baseBranch = defaultBranch?.trim() || branch?.trim() || 'main';
+  const selectedBranch = branch?.trim() || baseBranch;
   const commits = await fetchGitHubCommits(repoFullName, selectedBranch, oauthToken);
   const hasToken = Boolean(oauthToken || (process.env.GITHUB_TOKEN && process.env.GITHUB_TOKEN.length > 10));
   const mode = hasToken ? 'live' : 'demo';
@@ -796,10 +805,10 @@ app.post('/api/github/connect', requireAuth, async (req: AuthedRequest, res) => 
     provider: 'github' as const,
     mode: mode as 'live' | 'demo',
     repoFullName,
-    defaultBranch: 'main',
+    defaultBranch: baseBranch,
     selectedBranch,
-    branches: ['main', 'staging', 'develop', selectedBranch].filter((v, i, a) => a.indexOf(v) === i),
-    webhookEnabled: true,
+    branches: [baseBranch, 'main', 'staging', 'develop', selectedBranch].filter((v, i, a) => Boolean(v) && a.indexOf(v) === i),
+    webhookEnabled: existingIdx >= 0 ? db.data.repos[existingIdx].webhookEnabled : true,
     webhookUrl: `/api/github/webhook/${repoFullName.split('/')[1] || 'repo'}`,
     lastSyncAt: new Date().toISOString(),
     status: 'connected' as const,
@@ -814,6 +823,27 @@ app.post('/api/github/connect', requireAuth, async (req: AuthedRequest, res) => 
     proj.repoFullName = repoFullName;
     proj.repoBranch = selectedBranch;
     proj.updatedAt = new Date().toISOString();
+  }
+  const hasService = db.data.services.some((s) => s.projectId === projectId);
+  if (!hasService) {
+    db.data.services.push({
+      id: `svc_${crypto.randomBytes(3).toString('hex')}`,
+      projectId,
+      name: repoFullName.split('/')[1] || proj?.name || repoFullName,
+      kind: 'api',
+      status: 'healthy',
+      version: selectedBranch,
+      uptimePct: 99.9,
+      avgLatencyMs: 92,
+      errorRatePct: 0.3,
+      cpuPct: 24,
+      memoryPct: 40,
+      rps: 12,
+      dependencies: [],
+      circuitBreakerThresholdMs: 2500,
+      x: 390,
+      y: 150,
+    });
   }
   db.recordAudit(req.session!.name, req.session!.role, 'github.connected', repoFullName, `Connected repository (${mode} mode) to project ${projectId}.`, req.ip);
   db.save();
@@ -855,6 +885,173 @@ app.delete('/api/github/:id', requireAuth, (req: AuthedRequest, res) => {
   db.recordAudit(req.session!.name, req.session!.role, 'github.disconnected', removed.repoFullName, 'Disconnected GitHub repository.', req.ip);
   db.save();
   res.json({ ok: true });
+});
+
+async function getProjectRepoContext(
+  req: express.Request,
+  projectId: string
+): Promise<GitHubRepoContext | null> {
+  const conn = db.data.repos.find((r) => r.projectId === projectId);
+  const project = db.data.projects.find((p) => p.id === projectId);
+  const repoFullName = conn?.repoFullName || project?.repoFullName;
+  if (!repoFullName) return null;
+  const branch = conn?.selectedBranch || project?.repoBranch || 'main';
+  const oauthToken = getRequestOAuthToken(req);
+  return fetchGitHubRepoContext(repoFullName, branch, oauthToken);
+}
+
+app.post('/api/github/analyze-repo', requireAuth, async (req: AuthedRequest, res) => {
+  const { projectId } = req.body as { projectId?: string };
+  if (!projectId) {
+    res.status(400).json({ error: 'projectId is required.' });
+    return;
+  }
+  const project = db.data.projects.find((p) => p.id === projectId);
+  if (!project) {
+    res.status(404).json({ error: 'Project not found.' });
+    return;
+  }
+  const conn = db.data.repos.find((r) => r.projectId === projectId);
+  const repoFullName = conn?.repoFullName || project.repoFullName;
+  if (!repoFullName) {
+    res.status(400).json({ error: 'Connect a GitHub repository to this project first on the GitHub Repos page.' });
+    return;
+  }
+  const branch = conn?.selectedBranch || project.repoBranch || 'main';
+  const oauthToken = getRequestOAuthToken(req);
+  const repoContext = await fetchGitHubRepoContext(repoFullName, branch, oauthToken);
+  if (!repoContext) {
+    res.status(400).json({
+      error: `Could not read repository "${repoFullName}" from GitHub. Verify the repo exists, the branch "${branch}" is valid, and GitHub OAuth or GITHUB_TOKEN has access.`,
+    });
+    return;
+  }
+
+  const existingService = db.data.services.find((s) => s.projectId === projectId);
+  const activeService = existingService ?? {
+    id: `svc_${crypto.randomBytes(3).toString('hex')}`,
+    projectId,
+    name: repoFullName.split('/')[1] || project.name,
+    kind: 'api' as const,
+    status: 'healthy' as const,
+    version: 'main',
+    uptimePct: 99.9,
+    avgLatencyMs: 95,
+    errorRatePct: 0.4,
+    cpuPct: 24,
+    memoryPct: 42,
+    rps: 10,
+    dependencies: [],
+    circuitBreakerThresholdMs: 2500,
+    x: 390,
+    y: 150,
+  };
+  if (!existingService) {
+    db.data.services.push(activeService);
+  }
+
+  const { incident, rca } = await analyzeConnectedRepository({
+    projectId,
+    serviceId: activeService.id,
+    serviceName: activeService.name,
+    repoContext,
+  });
+
+  db.data.incidents.unshift(incident);
+  db.data.rcas.unshift(rca);
+
+  // Record repo-grounded scan logs so Log Explorer immediately reflects the connected repository
+  const scanNow = new Date();
+  const latestCommit = repoContext.recentCommits[0];
+  const scanLogs: LogEntry[] = [
+    {
+      id: `log_${crypto.randomBytes(4).toString('hex')}`,
+      projectId,
+      serviceId: activeService.id,
+      serviceName: activeService.name,
+      incidentId: incident.id,
+      timestamp: scanNow.toISOString(),
+      level: incident.severity === 'critical' || incident.severity === 'high' ? ('WARN' as const) : ('INFO' as const),
+      message: `GitHub scan of ${repoContext.repoFullName} (${repoContext.branch}): ${incident.title}`,
+      traceId: `gh_${crypto.randomBytes(3).toString('hex')}`,
+      fingerprint: `repo_scan_${repoContext.repoFullName.replace(/[^a-z0-9]/gi, '_').toLowerCase()}`,
+      metadata: {
+        repo: repoContext.repoFullName,
+        branch: repoContext.branch,
+        primaryLanguage: repoContext.primaryLanguage,
+        filesRead: repoContext.files.map((f) => f.path).join(', '),
+        analysisSource: rca.analysisSource,
+      },
+      source: 'github-scan' as const,
+    },
+    ...(latestCommit
+      ? [
+          {
+            id: `log_${crypto.randomBytes(4).toString('hex')}`,
+            projectId,
+            serviceId: activeService.id,
+            serviceName: activeService.name,
+            incidentId: incident.id,
+            timestamp: new Date(scanNow.getTime() - 1000).toISOString(),
+            level: 'INFO' as const,
+            message: `Inspected commit ${latestCommit.sha} on ${repoContext.repoFullName}@${repoContext.branch}: "${latestCommit.message}" (${latestCommit.author})`,
+            traceId: `gh_${latestCommit.sha}`,
+            fingerprint: `repo_commit_${latestCommit.sha}`,
+            metadata: {
+              repo: repoContext.repoFullName,
+              commitSha: latestCommit.sha,
+              author: latestCommit.author,
+              date: latestCommit.date,
+            },
+            source: 'github-scan' as const,
+          },
+        ]
+      : []),
+  ];
+  db.data.logs.unshift(...scanLogs);
+
+  // Ensure the project has baseline telemetry points so Dashboard, Monitoring, and Predictions work cleanly
+  const existingMetrics = db.data.metrics.filter((m) => m.projectId === projectId);
+  if (existingMetrics.length < 12) {
+    for (let i = 15 - existingMetrics.length; i >= 0; i--) {
+      db.data.metrics.push({
+        id: `met_${projectId}_${crypto.randomBytes(3).toString('hex')}`,
+        projectId,
+        timestamp: new Date(Date.now() - i * 120_000).toISOString(),
+        cpuPct: 26 + Math.round(Math.sin(i) * 5),
+        memoryPct: 43 + Math.round(Math.cos(i) * 3),
+        apiLatencyMs: 68 + Math.round(Math.sin(i * 0.7) * 12),
+        dbLatencyMs: 24 + Math.round(Math.cos(i * 0.7) * 4),
+        requestRateRps: 160 + Math.round(Math.sin(i * 0.5) * 24),
+        errorRatePct: 0.22,
+        uptimePct: 99.95,
+        source: 'simulated',
+      });
+    }
+  }
+
+  db.recordAudit(
+    req.session!.name,
+    req.session!.role,
+    'github.repo_analyzed',
+    repoContext.repoFullName,
+    `Scanned ${repoContext.files.length} files on branch ${repoContext.branch} (${rca.analysisSource}).`,
+    req.ip
+  );
+  db.save();
+
+  res.status(201).json({
+    incident,
+    rca,
+    logsCreated: scanLogs.length,
+    repoSummary: {
+      repoFullName: repoContext.repoFullName,
+      branch: repoContext.branch,
+      primaryLanguage: repoContext.primaryLanguage,
+      filesRead: repoContext.files.map((f) => f.path),
+      commitsRead: repoContext.recentCommits.length,
+    },
+  });
 });
 
 // ---------- INCIDENTS ----------
@@ -1044,10 +1241,17 @@ app.post('/api/logs/sample', requireAuth, (req: AuthedRequest, res) => {
 // ---------- AI ROOT-CAUSE ANALYSIS ----------
 app.get('/api/rca', requireAuth, (req, res) => {
   const incidentId = String(req.query.incidentId || '');
-  const list = incidentId
-    ? db.data.rcas.filter((r) => r.incidentId === incidentId)
-    : db.data.rcas;
-  res.json({ rcas: list, services: db.data.services });
+  const projectId = String(req.query.projectId || '');
+  const list = db.data.rcas.filter((r) => {
+    if (projectId && projectId !== 'all' && r.projectId !== projectId) return false;
+    if (incidentId && r.incidentId !== incidentId) return false;
+    return true;
+  });
+  const services =
+    projectId && projectId !== 'all'
+      ? db.data.services.filter((s) => s.projectId === projectId)
+      : db.data.services;
+  res.json({ rcas: list, services });
 });
 
 app.post('/api/rca/analyze', requireAuth, async (req: AuthedRequest, res) => {
@@ -1057,14 +1261,23 @@ app.post('/api/rca/analyze', requireAuth, async (req: AuthedRequest, res) => {
     res.status(404).json({ error: 'Incident not found.' });
     return;
   }
+  const repoContext = await getProjectRepoContext(req, inc.projectId);
   const result = await generateRootCauseAnalysis({
     incident: inc,
     logs: db.data.logs.filter((l) => l.projectId === inc.projectId),
     metrics: db.data.metrics.filter((m) => m.projectId === inc.projectId),
     services: db.data.services.filter((s) => s.projectId === inc.projectId),
+    repoContext,
   });
   db.data.rcas.unshift(result);
-  db.recordAudit(req.session!.name, req.session!.role, 'rca.generated', inc.id, `Source=${result.analysisSource}`, req.ip);
+  db.recordAudit(
+    req.session!.name,
+    req.session!.role,
+    'rca.generated',
+    inc.id,
+    `Source=${result.analysisSource}${result.sourceRepo ? ` Repo=${result.sourceRepo}` : ''}`,
+    req.ip
+  );
   db.save();
   res.status(201).json({ rca: result });
 });
@@ -1072,9 +1285,12 @@ app.post('/api/rca/analyze', requireAuth, async (req: AuthedRequest, res) => {
 // ---------- AI CODE FIX GENERATOR ----------
 app.get('/api/code-fixes', requireAuth, (req, res) => {
   const incidentId = String(req.query.incidentId || '');
-  const list = incidentId
-    ? db.data.codeFixes.filter((f) => f.incidentId === incidentId)
-    : db.data.codeFixes;
+  const projectId = String(req.query.projectId || '');
+  const list = db.data.codeFixes.filter((f) => {
+    if (projectId && projectId !== 'all' && f.projectId !== projectId) return false;
+    if (incidentId && f.incidentId !== incidentId) return false;
+    return true;
+  });
   res.json({ fixes: list });
 });
 
@@ -1086,9 +1302,17 @@ app.post('/api/code-fixes/generate', requireAuth, async (req: AuthedRequest, res
     return;
   }
   const latestRca = db.data.rcas.find((r) => r.incidentId === inc.id);
-  const fix = await generateCodeFix({ incident: inc, rca: latestRca });
+  const repoContext = await getProjectRepoContext(req, inc.projectId);
+  const fix = await generateCodeFix({ incident: inc, rca: latestRca, repoContext });
   db.data.codeFixes.unshift(fix);
-  db.recordAudit(req.session!.name, req.session!.role, 'code_fix.generated', fix.id, `Source=${fix.analysisSource}`, req.ip);
+  db.recordAudit(
+    req.session!.name,
+    req.session!.role,
+    'code_fix.generated',
+    fix.id,
+    `Source=${fix.analysisSource}${fix.sourceRepo ? ` Repo=${fix.sourceRepo}` : ''}`,
+    req.ip
+  );
   db.save();
   res.status(201).json({ fix });
 });
@@ -1097,6 +1321,10 @@ app.post('/api/code-fixes/:id/queue-pr', requireAuth, (req: AuthedRequest, res) 
   const fix = db.data.codeFixes.find((f) => f.id === req.params.id);
   if (!fix) {
     res.status(404).json({ error: 'Code fix not found.' });
+    return;
+  }
+  if (fix.prNumber) {
+    res.json({ fix, prNumber: fix.prNumber, alreadyQueued: true });
     return;
   }
   const prNumber = 40 + db.data.deployments.length + 1;
@@ -1214,9 +1442,17 @@ app.post('/api/tests/generate', requireAuth, async (req: AuthedRequest, res) => 
     return;
   }
   const rca = db.data.rcas.find((r) => r.incidentId === inc.id);
-  const test = await generateRegressionTest({ incident: inc, rca });
+  const repoContext = await getProjectRepoContext(req, inc.projectId);
+  const test = await generateRegressionTest({ incident: inc, rca, repoContext });
   db.data.generatedTests.unshift(test);
-  db.recordAudit(req.session!.name, req.session!.role, 'test.generated', test.id, `Generated regression test for ${inc.id} (${test.analysisSource}).`, req.ip);
+  db.recordAudit(
+    req.session!.name,
+    req.session!.role,
+    'test.generated',
+    test.id,
+    `Generated regression test for ${inc.id} (${test.analysisSource}${test.sourceRepo ? ` Repo=${test.sourceRepo}` : ''}).`,
+    req.ip
+  );
   db.save();
   res.status(201).json({ test });
 });
@@ -1285,10 +1521,19 @@ app.post('/api/tests/execute', requireAuth, (req: AuthedRequest, res) => {
 });
 
 // ---------- APPROVAL & DEPLOYMENTS ----------
-app.get('/api/deployments', requireAuth, (_req, res) => {
+app.get('/api/deployments', requireAuth, (req, res) => {
+  const projectId = String(req.query.projectId || '');
+  const deployments =
+    projectId && projectId !== 'all'
+      ? db.data.deployments.filter((d) => d.projectId === projectId)
+      : db.data.deployments;
+  const fixes =
+    projectId && projectId !== 'all'
+      ? db.data.codeFixes.filter((f) => f.projectId === projectId)
+      : db.data.codeFixes;
   res.json({
-    deployments: db.data.deployments,
-    fixes: db.data.codeFixes,
+    deployments,
+    fixes,
   });
 });
 
@@ -1302,6 +1547,10 @@ app.post('/api/deployments/:id/action', requireAuth, (req: AuthedRequest, res) =
   const now = new Date().toISOString();
 
   if (action === 'approve') {
+    if (dep.status !== 'pending_approval') {
+      res.status(400).json({ error: `Cannot approve deployment in "${dep.status}" state.` });
+      return;
+    }
     dep.status = 'approved';
     dep.approvedBy = req.session!.name;
     dep.notes = notes || 'Human review completed and approved.';
@@ -1312,6 +1561,10 @@ app.post('/api/deployments/:id/action', requireAuth, (req: AuthedRequest, res) =
       fix.reviewedAt = now;
     }
   } else if (action === 'reject') {
+    if (dep.status !== 'pending_approval') {
+      res.status(400).json({ error: `Cannot reject deployment in "${dep.status}" state.` });
+      return;
+    }
     dep.status = 'rejected';
     dep.approvedBy = req.session!.name;
     dep.notes = notes || 'Rejected during manual review.';
@@ -1329,6 +1582,10 @@ app.post('/api/deployments/:id/action', requireAuth, (req: AuthedRequest, res) =
     if (fix) fix.status = 'deployed';
     db.notify('Deployment completed', `"${dep.title}" deployed by ${req.session!.name}.`, 'success', dep.projectId);
   } else if (action === 'rollback') {
+    if (dep.status !== 'deployed') {
+      res.status(400).json({ error: 'Only deployed releases can be rolled back.' });
+      return;
+    }
     dep.status = 'rolled_back';
     dep.rollbackAt = now;
     dep.notes = notes || 'Rolled back to previous verified release commit.';
@@ -1365,11 +1622,11 @@ app.get('/api/analytics', requireAuth, (req, res) => {
   }
   const byService = [...serviceMap.entries()].map(([service, count]) => ({ service, count }));
 
-  const execs = db.data.testExecutions;
+  const execs = db.data.testExecutions.filter((e) => projectId === 'all' || e.projectId === projectId);
   const passedExecs = execs.filter((e) => e.status === 'passed').length;
   const testSuccessRatePct = execs.length ? Math.round((passedExecs / execs.length) * 100) : 100;
 
-  const fixes = db.data.codeFixes;
+  const fixes = db.data.codeFixes.filter((f) => projectId === 'all' || f.projectId === projectId);
   const acceptedFixes = fixes.filter((f) => f.status === 'approved' || f.status === 'deployed').length;
   const rejectedFixes = fixes.filter((f) => f.status === 'rejected').length;
 
@@ -1431,8 +1688,12 @@ app.patch('/api/settings/profile', requireAuth, (req: AuthedRequest, res) => {
     team?: string;
     preferences?: Partial<typeof user.preferences>;
   };
-  if (name && name.trim().length >= 2) user.name = name.trim();
-  if (team && team.trim().length >= 2) user.team = team.trim();
+  if (name !== undefined && name.trim().length < 2) {
+    res.status(400).json({ error: 'Full name must be at least 2 characters.' });
+    return;
+  }
+  if (name !== undefined) user.name = name.trim();
+  if (team !== undefined && team.trim().length >= 2) user.team = team.trim();
   if (preferences) {
     user.preferences = { ...user.preferences, ...preferences };
   }

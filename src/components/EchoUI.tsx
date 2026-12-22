@@ -1,5 +1,5 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
-import { AlertCircle, Info, X } from 'lucide-react';
+import { X } from 'lucide-react';
 
 interface EchoButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'primary' | 'secondary' | 'mint' | 'danger' | 'ghost';
@@ -9,6 +9,7 @@ interface EchoButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 export function EchoButton({
   variant = 'primary',
   size = 'md',
+  type = 'button',
   className = '',
   children,
   ...props
@@ -30,6 +31,7 @@ export function EchoButton({
   return (
     <button
       {...props}
+      type={type}
       className={`echo-btn inline-flex items-center justify-center font-semibold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${styles} ${sizes} ${className}`}
     >
       {children}
@@ -116,34 +118,6 @@ export function SeverityText({ severity }: { severity: string }) {
     low: 'text-[#239b78] dark:text-[#6ee7b7] font-semibold',
   };
   return <span className={`capitalize text-xs ${map[severity] || 'text-[var(--echo-muted)]'}`}>{severity}</span>;
-}
-
-export function SourceBanner({
-  tone = 'info',
-  title,
-  detail,
-}: {
-  tone?: 'info' | 'warning';
-  title: string;
-  detail: string;
-}) {
-  return (
-    <div
-      className={`flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl border-2 border-[var(--echo-border)] text-xs ${
-        tone === 'warning' ? 'bg-[var(--tint-butter)]' : 'bg-[var(--tint-sky)]'
-      } text-[var(--echo-text)]`}
-    >
-      {tone === 'warning' ? (
-        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#d98b36] dark:text-[#fbbf77]" />
-      ) : (
-        <Info className="w-4 h-4 shrink-0 mt-0.5 text-[#438deb] dark:text-[#60a5fa]" />
-      )}
-      <div className="min-w-0">
-        <span className="font-semibold">{title}: </span>
-        <span className="text-[var(--echo-text)]/85">{detail}</span>
-      </div>
-    </div>
-  );
 }
 
 export function EmptyState({

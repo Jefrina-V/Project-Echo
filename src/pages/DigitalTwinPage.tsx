@@ -3,9 +3,9 @@ import { Boxes, Play } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { AppShell } from '../layouts/AppShell';
 import { EchoWindow } from '../components/EchoWindow';
-import { EchoButton, PastelKpiTile, SourceBanner } from '../components/EchoUI';
+import { EchoButton, EmptyState, PastelKpiTile } from '../components/EchoUI';
 import { useProjects } from '../contexts/ProjectContext';
-import { api } from '../services/api';
+import { api, extractErrorMessage } from '../services/api';
 import type { ServiceNode, SimulationRun } from '../types/echo';
 
 export function DigitalTwinPage() {
@@ -17,15 +17,21 @@ export function DigitalTwinPage() {
   const [intensity, setIntensity] = useState(75);
   const [durationSec, setDurationSec] = useState(180);
   const [running, setRunning] = useState(false);
+  const [error, setError] = useState('');
 
   const load = useCallback(async () => {
     if (!activeProjectId) return;
-    const res = await api.get<{ services: ServiceNode[]; simulations: SimulationRun[] }>('/digital-twin', {
-      params: { projectId: activeProjectId },
-    });
-    setServices(res.data.services);
-    setSimulations(res.data.simulations);
-    setTargetId((cur) => (res.data.services.some((s) => s.id === cur) ? cur : res.data.services[0]?.id || ''));
+    setError('');
+    try {
+      const res = await api.get<{ services: ServiceNode[]; simulations: SimulationRun[] }>('/digital-twin', {
+        params: { projectId: activeProjectId },
+      });
+      setServices(res.data.services);
+      setSimulations(res.data.simulations);
+      setTargetId((cur) => (res.data.services.some((s) => s.id === cur) ? cur : res.data.services[0]?.id || ''));
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    }
   }, [activeProjectId]);
 
   useEffect(() => {
@@ -33,8 +39,9 @@ export function DigitalTwinPage() {
   }, [load]);
 
   const runSim = async () => {
-    if (!activeProjectId || !targetId) return;
+    if (!activeProjectId || !targetId || running) return;
     setRunning(true);
+    setError('');
     try {
       const res = await api.post<{ simulation: SimulationRun }>('/digital-twin/simulate', {
         projectId: activeProjectId,
@@ -44,6 +51,8 @@ export function DigitalTwinPage() {
         durationSec,
       });
       setSimulations((prev) => [res.data.simulation, ...prev]);
+    } catch (err) {
+      setError(extractErrorMessage(err));
     } finally {
       setRunning(false);
     }
@@ -69,10 +78,11 @@ export function DigitalTwinPage() {
       title="Digital Twin Failure Simulator"
       subtitle="Safely rehearse outages, latency spikes, and cascading risk on a virtual architecture model"
     >
-      <SourceBanner
-        title="Virtual Model Only"
-        detail="All fault injections run strictly against an in-memory dependency graph. Zero traffic or stress is sent to live systems."
-      />
+      {error && (
+        <div className="echo-window-sm bg-[var(--tint-blush)] px-4 py-2.5 text-xs font-semibold text-[#dc5a72]">
+          {error}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <EchoWindow title="Simulation Controls" icon={<Boxes className="w-4 h-4" />} tint="sky" className="lg:col-span-4">
@@ -117,49 +127,56 @@ export function DigitalTwinPage() {
         </EchoWindow>
 
         <EchoWindow title="Virtual Dependency Graph & Blast Radius" tint="default" className="lg:col-span-8">
-          <svg viewBox="0 0 800 300" className="w-full h-auto bg-[var(--echo-elevated)]/40 rounded-2xl border-2 border-[var(--echo-border)]">
-            {services.flatMap((svc) =>
-              svc.dependencies.map((depId) => {
-                const target = services.find((t) => t.id === depId);
-                if (!target) return null;
+          {services.length === 0 ? (
+            <EmptyState
+              title="No modeled services yet"
+              description="Connect a GitHub repository and scan it from Root-Cause AI to populate service nodes for this project."
+            />
+          ) : (
+            <svg viewBox="0 0 800 300" className="w-full h-auto bg-[var(--echo-elevated)]/40 rounded-2xl border-2 border-[var(--echo-border)]">
+              {services.flatMap((svc) =>
+                svc.dependencies.map((depId) => {
+                  const target = services.find((t) => t.id === depId);
+                  if (!target) return null;
+                  return (
+                    <line
+                      key={`${svc.id}-${depId}`}
+                      x1={svc.x}
+                      y1={svc.y}
+                      x2={target.x}
+                      y2={target.y}
+                      stroke="var(--echo-border)"
+                      strokeWidth="2.5"
+                      strokeDasharray="6 4"
+                    />
+                  );
+                })
+              )}
+              {services.map((svc) => {
+                const simRow = activeSim?.affectedServices.find((a) => a.serviceId === svc.id);
+                const isTarget = svc.id === targetId;
+                const colors = impactColor(simRow?.impactLevel);
                 return (
-                  <line
-                    key={`${svc.id}-${depId}`}
-                    x1={svc.x}
-                    y1={svc.y}
-                    x2={target.x}
-                    y2={target.y}
-                    stroke="var(--echo-border)"
-                    strokeWidth="2.5"
-                    strokeDasharray="6 4"
-                  />
+                  <g key={svc.id} transform={`translate(${svc.x - 62}, ${svc.y - 25})`} onClick={() => setTargetId(svc.id)} className="cursor-pointer">
+                    <rect
+                      width="124"
+                      height="50"
+                      rx="14"
+                      fill={colors.fill}
+                      stroke={isTarget ? 'var(--echo-accent)' : colors.stroke}
+                      strokeWidth={isTarget ? '3.5' : '2.2'}
+                    />
+                    <text x="62" y="22" textAnchor="middle" fontSize="11" fontWeight="700" fill={colors.text}>
+                      {svc.name.slice(0, 17)}
+                    </text>
+                    <text x="62" y="38" textAnchor="middle" fontSize="9.5" fill={colors.text}>
+                      {simRow ? `${simRow.impactLevel} · ${simRow.projectedLatencyMs}ms` : `${svc.kind} · ${svc.avgLatencyMs}ms`}
+                    </text>
+                  </g>
                 );
-              })
-            )}
-            {services.map((svc) => {
-              const simRow = activeSim?.affectedServices.find((a) => a.serviceId === svc.id);
-              const isTarget = svc.id === targetId;
-              const colors = impactColor(simRow?.impactLevel);
-              return (
-                <g key={svc.id} transform={`translate(${svc.x - 62}, ${svc.y - 25})`} onClick={() => setTargetId(svc.id)} className="cursor-pointer">
-                  <rect
-                    width="124"
-                    height="50"
-                    rx="14"
-                    fill={colors.fill}
-                    stroke={isTarget ? 'var(--echo-accent)' : colors.stroke}
-                    strokeWidth={isTarget ? '3.5' : '2.2'}
-                  />
-                  <text x="62" y="22" textAnchor="middle" fontSize="11" fontWeight="700" fill={colors.text}>
-                    {svc.name.slice(0, 17)}
-                  </text>
-                  <text x="62" y="38" textAnchor="middle" fontSize="9.5" fill={colors.text}>
-                    {simRow ? `${simRow.impactLevel} · ${simRow.projectedLatencyMs}ms` : `${svc.kind} · ${svc.avgLatencyMs}ms`}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
+              })}
+            </svg>
+          )}
 
           {activeSim && (
             <div className="mt-4 space-y-4">

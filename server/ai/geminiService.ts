@@ -9,6 +9,28 @@ import type {
   RootCauseAnalysis,
   ServiceNode,
 } from '../types.ts';
+import type { GitHubRepoContext } from '../integrations/github.ts';
+
+function formatRepoContextBlock(repoContext?: GitHubRepoContext | null): string {
+  if (!repoContext) return '';
+  const commitsText = repoContext.recentCommits
+    .slice(0, 6)
+    .map((c) => `- ${c.sha}: ${c.message} (${c.author})`)
+    .join('\n');
+  const filesText = repoContext.files
+    .map((f) => `--- FILE: ${f.path} ---\n${f.content}`)
+    .join('\n\n');
+  return [
+    `CONNECTED GITHUB REPOSITORY (ground your analysis strictly in THIS repository — do NOT invent or mention unrelated demo services like Orders API or Aurora Commerce):`,
+    `Repository: ${repoContext.repoFullName} (branch: ${repoContext.branch})`,
+    `Primary language: ${repoContext.primaryLanguage}. Description: ${repoContext.description}`,
+    `Repository files (${repoContext.filePaths.length} sampled):\n${repoContext.filePaths.slice(0, 50).join(', ') || 'None'}`,
+    `Recent commits:\n${commitsText || 'None'}`,
+    filesText ? `Key source file snippets:\n${filesText}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -44,8 +66,9 @@ export async function generateRootCauseAnalysis(params: {
   logs: LogEntry[];
   metrics: MetricPoint[];
   services: ServiceNode[];
+  repoContext?: GitHubRepoContext | null;
 }): Promise<RootCauseAnalysis> {
-  const { incident, logs, metrics, services } = params;
+  const { incident, logs, metrics, services, repoContext } = params;
   const relatedLogs = logs
     .filter((l) => l.incidentId === incident.id || l.serviceId === incident.serviceId)
     .slice(0, 10);
@@ -60,17 +83,20 @@ export async function generateRootCauseAnalysis(params: {
       const prompt = [
         `Perform an evidence-based root-cause analysis for software incident "${incident.title}".`,
         `Service: ${incident.serviceName}. Severity: ${incident.severity}. Summary: ${incident.summary}`,
+        formatRepoContextBlock(repoContext),
         `Recent logs:\n${relatedLogs.map((l) => `[${l.level}] ${l.serviceName}: ${l.message}${l.stackTrace ? ` | ${l.stackTrace.split('\n')[0]}` : ''}`).join('\n') || 'None'}`,
         `Recent metrics:\n${recentMetrics.map((m) => `cpu=${m.cpuPct}% mem=${m.memoryPct}% api=${m.apiLatencyMs}ms db=${m.dbLatencyMs}ms err=${m.errorRatePct}%`).join('\n') || 'None'}`,
-        `Dependency neighborhood: ${affectedServiceNames.join(', ')}`,
-        `Separate directly verified evidence from unverified hypotheses, and explicitly note uncertainty.`,
-      ].join('\n\n');
+        `Dependency neighborhood: ${affectedServiceNames.join(', ') || incident.serviceName}`,
+        `Separate directly verified evidence (citing actual file paths, commits, or logs when provided) from unverified hypotheses, and explicitly note uncertainty.`,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
 
       const interaction = await ai.interactions.create({
         model: 'gemini-helium',
         input: prompt,
         system_instruction:
-          'You are a careful site reliability engineer. Never invent logs or fake certainty. Clearly separate verified evidence from hypotheses.',
+          'You are a careful site reliability engineer. Never invent logs, fake certainty, or reference unrelated demo repos. Ground every claim in the provided incident, logs, and connected repository files.',
         store: false,
         response_format: {
           type: 'text',
@@ -113,6 +139,8 @@ export async function generateRootCauseAnalysis(params: {
         createdAt: new Date().toISOString(),
         analysisSource: 'gemini-api',
         modelUsed: 'gemini-helium',
+        sourceRepo: repoContext?.repoFullName,
+        sourceBranch: repoContext?.branch,
         suspectedRootCause: parsed.suspectedRootCause,
         confidenceScore: Math.max(15, Math.min(95, Math.round(parsed.confidenceScore))),
         uncertaintyNote: parsed.uncertaintyNote,
@@ -127,7 +155,8 @@ export async function generateRootCauseAnalysis(params: {
         relatedLogs,
         recentMetrics,
         affectedServiceNames,
-        `Gemini API request failed (${err instanceof Error ? err.message : 'unknown error'}). Returned rule-based analysis instead.`
+        `Gemini API request failed (${err instanceof Error ? err.message : 'unknown error'}). Returned rule-based analysis instead.`,
+        repoContext
       );
     }
   }
@@ -137,7 +166,8 @@ export async function generateRootCauseAnalysis(params: {
     relatedLogs,
     recentMetrics,
     affectedServiceNames,
-    'GEMINI_API_KEY is not configured in the server environment. Using transparent rule-based fallback analyzer.'
+    'GEMINI_API_KEY is not configured in the server environment. Using transparent rule-based fallback analyzer.',
+    repoContext
   );
 }
 
@@ -146,7 +176,8 @@ function buildRuleBasedRca(
   relatedLogs: LogEntry[],
   recentMetrics: MetricPoint[],
   affectedServiceNames: string[],
-  fallbackReason: string
+  fallbackReason: string,
+  repoContext?: GitHubRepoContext | null
 ): RootCauseAnalysis {
   const errCount = relatedLogs.filter((l) => l.level === 'ERROR' || l.level === 'FATAL').length;
   const peakDb = Math.max(0, ...recentMetrics.map((m) => m.dbLatencyMs));
@@ -154,8 +185,10 @@ function buildRuleBasedRca(
   const peakApi = Math.max(0, ...recentMetrics.map((m) => m.apiLatencyMs));
   const text = `${incident.title} ${incident.summary} ${relatedLogs.map((l) => l.message).join(' ')}`.toLowerCase();
 
-  let suspected = `Resource contention or unhandled upstream timeout within ${incident.serviceName}.`;
-  let confidence = 58;
+  let suspected = repoContext
+    ? `Potential reliability or error-handling risk identified in ${repoContext.repoFullName} (${repoContext.primaryLanguage}).`
+    : `Resource contention or unhandled upstream timeout within ${incident.serviceName}.`;
+  let confidence = repoContext ? 62 : 58;
   const hypotheses: string[] = [];
   const nextSteps: string[] = [];
 
@@ -165,7 +198,7 @@ function buildRuleBasedRca(
     hypotheses.push('Long-running transactions may be holding pooled connections past request timeout.');
     hypotheses.push('Traffic bursts could exceed max_pool_size before autoscaling or queuing kicks in.');
     nextSteps.push('Cap connection checkout timeout and enable bounded retry backoff with jitter.');
-    nextSteps.push('Inspect pg_stat_activity / slow-query logs for unindexed joins during the incident window.');
+    nextSteps.push('Inspect slow-query logs for unindexed joins during the incident window.');
   } else if (text.includes('memory') || text.includes('heap') || text.includes('oom') || peakMem > 82) {
     suspected = `Likely unbounded in-memory cache growth or retained listener references in ${incident.serviceName}.`;
     confidence = 68;
@@ -179,16 +212,27 @@ function buildRuleBasedRca(
     hypotheses.push('Retry storms from edge gateway may multiply pressure on degraded downstream API.');
     nextSteps.push('Add per-route timeout budgets and exponential retry limits with idempotency keys.');
     nextSteps.push('Simulate the timeout cascade in the Digital Twin before rolling out new limits.');
+  } else if (repoContext) {
+    const sampleFiles = repoContext.files.map((f) => f.path).slice(0, 3).join(', ');
+    hypotheses.push(`Review input validation, exception handling, and timeouts in ${sampleFiles || repoContext.repoFullName}.`);
+    nextSteps.push(`Inspect recent commits on branch "${repoContext.branch}" for ${repoContext.repoFullName}.`);
+    nextSteps.push('Add automated regression tests for critical code paths before deployment.');
   } else {
     hypotheses.push('Recent configuration or dependency change may have altered serialization or validation paths.');
     nextSteps.push('Correlate commit timestamps in GitHub Integration with the first WARN/ERROR log entry.');
   }
 
-  const evidence: string[] = [
-    `Observed ${errCount} ERROR/FATAL log entries matched to ${incident.serviceName} (${relatedLogs.length} total correlated entries).`,
-    `Telemetry window peak values: API latency ${Math.round(peakApi)}ms, DB latency ${Math.round(peakDb)}ms, Memory ${Math.round(peakMem)}%.`,
-    `Incident reported ${incident.errorCount} cumulative errors with severity classified as "${incident.severity}".`,
-  ];
+  const evidence: string[] = repoContext
+    ? [
+        `Scanned connected repository ${repoContext.repoFullName} (branch: ${repoContext.branch}, ${repoContext.filePaths.length} files sampled).`,
+        `Read ${repoContext.files.length} source files: ${repoContext.files.map((f) => f.path).join(', ') || 'metadata only'}.`,
+        `Observed ${repoContext.recentCommits.length} recent commit(s); latest: "${repoContext.recentCommits[0]?.message || 'n/a'}".`,
+      ]
+    : [
+        `Observed ${errCount} ERROR/FATAL log entries matched to ${incident.serviceName} (${relatedLogs.length} total correlated entries).`,
+        `Telemetry window peak values: API latency ${Math.round(peakApi)}ms, DB latency ${Math.round(peakDb)}ms, Memory ${Math.round(peakMem)}%.`,
+        `Incident reported ${incident.errorCount} cumulative errors with severity classified as "${incident.severity}".`,
+      ];
 
   return {
     id: `rca_${crypto.randomBytes(4).toString('hex')}`,
@@ -197,6 +241,8 @@ function buildRuleBasedRca(
     createdAt: new Date().toISOString(),
     analysisSource: 'rule-based-fallback',
     fallbackReason,
+    sourceRepo: repoContext?.repoFullName,
+    sourceBranch: repoContext?.branch,
     suspectedRootCause: suspected,
     confidenceScore: confidence,
     uncertaintyNote:
@@ -211,17 +257,22 @@ function buildRuleBasedRca(
 export async function generateCodeFix(params: {
   incident: Incident;
   rca?: RootCauseAnalysis;
+  repoContext?: GitHubRepoContext | null;
 }): Promise<CodeFixSuggestion> {
-  const { incident, rca } = params;
+  const { incident, rca, repoContext } = params;
   const ai = getGeminiClient();
 
   if (ai) {
     try {
       const prompt = [
-        `Generate a safe, minimal TypeScript code-fix suggestion for incident: "${incident.title}".`,
+        `Generate a safe, minimal code-fix suggestion for incident: "${incident.title}".`,
         `Service: ${incident.serviceName}. Summary: ${incident.summary}`,
         rca ? `Root-cause hypothesis: ${rca.suspectedRootCause}` : '',
-        `Provide originalCode (realistic buggy snippet), suggestedCode (fixed snippet with defensive checks), explanation, filePath, riskLevel ("low"|"medium"|"high"), and riskNotes.`,
+        formatRepoContextBlock(repoContext),
+        repoContext
+          ? `Use an actual filePath and real snippet from ${repoContext.repoFullName} above for originalCode, matching its programming language.`
+          : '',
+        `Provide originalCode, suggestedCode (fixed snippet with defensive checks), explanation, filePath, language, riskLevel ("low"|"medium"|"high"), and riskNotes.`,
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -230,7 +281,7 @@ export async function generateCodeFix(params: {
         model: 'gemini-helium',
         input: prompt,
         system_instruction:
-          'You are a senior software engineer proposing minimal, reviewable patches. Never claim changes are automatically applied.',
+          'You are a senior software engineer proposing minimal, reviewable patches. Ground filePath and originalCode strictly in the provided connected repository whenever present. Never claim changes are automatically applied.',
         store: false,
         response_format: {
           type: 'text',
@@ -276,8 +327,10 @@ export async function generateCodeFix(params: {
         createdAt: new Date().toISOString(),
         analysisSource: 'gemini-api',
         modelUsed: 'gemini-helium',
+        sourceRepo: repoContext?.repoFullName,
+        sourceBranch: repoContext?.branch,
         filePath: parsed.filePath,
-        language: 'typescript',
+        language: repoContext?.primaryLanguage?.toLowerCase() || 'typescript',
         title: parsed.title,
         explanation: parsed.explanation,
         riskLevel: parsed.riskLevel,
@@ -290,23 +343,29 @@ export async function generateCodeFix(params: {
     } catch (err) {
       return buildRuleBasedFix(
         incident,
-        `Gemini API request failed (${err instanceof Error ? err.message : 'unknown error'}). Returned rule-based patch suggestion.`
+        `Gemini API request failed (${err instanceof Error ? err.message : 'unknown error'}). Returned rule-based patch suggestion.`,
+        repoContext
       );
     }
   }
 
   return buildRuleBasedFix(
     incident,
-    'GEMINI_API_KEY is not configured in the server environment. Using transparent rule-based fallback patch template.'
+    'GEMINI_API_KEY is not configured in the server environment. Using transparent rule-based fallback patch template.',
+    repoContext
   );
 }
 
-function buildRuleBasedFix(incident: Incident, fallbackReason: string): CodeFixSuggestion {
+function buildRuleBasedFix(
+  incident: Incident,
+  fallbackReason: string,
+  repoContext?: GitHubRepoContext | null
+): CodeFixSuggestion {
   const lower = `${incident.title} ${incident.summary}`.toLowerCase();
   const isMemory = lower.includes('memory') || lower.includes('leak') || lower.includes('heap');
   const isTimeout = lower.includes('timeout') || lower.includes('gateway') || lower.includes('latency');
 
-  let filePath = 'src/services/orderRepository.ts';
+  let filePath = repoContext?.files[0]?.path || 'src/services/orderRepository.ts';
   let title = 'Enforce pool acquisition timeout and guaranteed client release';
   let explanation =
     'Ensures pooled database clients are always released in a finally block and bounds acquisition wait time to prevent cascading thread starvation.';
@@ -420,8 +479,10 @@ export function getCached(key) {
     createdAt: new Date().toISOString(),
     analysisSource: 'rule-based-fallback',
     fallbackReason,
+    sourceRepo: repoContext?.repoFullName,
+    sourceBranch: repoContext?.branch,
     filePath,
-    language: 'typescript',
+    language: repoContext?.primaryLanguage?.toLowerCase() || 'typescript',
     title,
     explanation,
     riskLevel,
@@ -436,8 +497,9 @@ export function getCached(key) {
 export async function generateRegressionTest(params: {
   incident: Incident;
   rca?: RootCauseAnalysis;
+  repoContext?: GitHubRepoContext | null;
 }): Promise<GeneratedTest> {
-  const { incident, rca } = params;
+  const { incident, rca, repoContext } = params;
   const ai = getGeminiClient();
 
   if (ai) {
@@ -446,8 +508,9 @@ export async function generateRegressionTest(params: {
         `Create a self-contained JavaScript regression test that runs inside a restricted Node vm sandbox.`,
         `Incident: "${incident.title}". Service: ${incident.serviceName}. Summary: ${incident.summary}.`,
         rca ? `Root cause: ${rca.suspectedRootCause}` : '',
+        formatRepoContextBlock(repoContext),
         `Available globals in sandbox: assert.equal(a,b), assert.ok(cond,msg), assert.throws(fn), console.log(...). No require/import/fetch/fs.`,
-        `Write clean executable JS test code ending with console.log('PASS: ...').`,
+        `Write clean executable JS test code modeling the real behavior/invariant from the incident and connected repository, ending with console.log('PASS: ...').`,
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -491,6 +554,8 @@ export async function generateRegressionTest(params: {
         createdAt: new Date().toISOString(),
         analysisSource: 'gemini-api',
         modelUsed: 'gemini-helium',
+        sourceRepo: repoContext?.repoFullName,
+        sourceBranch: repoContext?.branch,
         name: parsed.name,
         description: parsed.description,
         bugConditions: parsed.bugConditions,
@@ -502,18 +567,24 @@ export async function generateRegressionTest(params: {
     } catch (err) {
       return buildRuleBasedTest(
         incident,
-        `Gemini API request failed (${err instanceof Error ? err.message : 'unknown error'}). Returned rule-based regression test template.`
+        `Gemini API request failed (${err instanceof Error ? err.message : 'unknown error'}). Returned rule-based regression test template.`,
+        repoContext
       );
     }
   }
 
   return buildRuleBasedTest(
     incident,
-    'GEMINI_API_KEY is not configured in the server environment. Using transparent rule-based regression test generator.'
+    'GEMINI_API_KEY is not configured in the server environment. Using transparent rule-based regression test generator.',
+    repoContext
   );
 }
 
-function buildRuleBasedTest(incident: Incident, fallbackReason: string): GeneratedTest {
+function buildRuleBasedTest(
+  incident: Incident,
+  fallbackReason: string,
+  repoContext?: GitHubRepoContext | null
+): GeneratedTest {
   const lower = `${incident.title} ${incident.summary}`.toLowerCase();
   if (lower.includes('memory') || lower.includes('cache') || lower.includes('heap')) {
     return {
@@ -524,6 +595,8 @@ function buildRuleBasedTest(incident: Incident, fallbackReason: string): Generat
       createdAt: new Date().toISOString(),
       analysisSource: 'rule-based-fallback',
       fallbackReason,
+      sourceRepo: repoContext?.repoFullName,
+      sourceBranch: repoContext?.branch,
       name: `Regression: bounded cache eviction (${incident.serviceName})`,
       description: 'Verifies that cache entries never exceed configured max capacity and expired keys are evicted.',
       bugConditions: [
@@ -557,6 +630,8 @@ console.log('Regression passed: bounded cache held at ' + cache.size + ' entries
     createdAt: new Date().toISOString(),
     analysisSource: 'rule-based-fallback',
     fallbackReason,
+    sourceRepo: repoContext?.repoFullName,
+    sourceBranch: repoContext?.branch,
     name: `Regression: pool release & timeout guard (${incident.serviceName})`,
     description: 'Confirms pooled resources are always released even when a query throws, preventing exhaustion.',
     bugConditions: [
@@ -582,4 +657,160 @@ console.log('Regression passed: zero leaked clients after simulated failure.');`
     approvalStatus: 'pending',
     coverageEstimatePct: 88,
   };
+}
+
+export async function analyzeConnectedRepository(params: {
+  projectId: string;
+  serviceId: string;
+  serviceName: string;
+  repoContext: GitHubRepoContext;
+}): Promise<{ incident: Incident; rca: RootCauseAnalysis }> {
+  const { projectId, serviceId, serviceName, repoContext } = params;
+  const now = new Date().toISOString();
+  const ai = getGeminiClient();
+
+  let title = `Reliability & security review for ${repoContext.repoFullName}`;
+  let summary = `Automated repository scan of ${repoContext.repoFullName} (branch: ${repoContext.branch}, ${repoContext.primaryLanguage}).`;
+  let severity: Incident['severity'] = 'medium';
+  let suspectedRootCause = `Potential resilience, input-validation, or error-handling gaps across ${repoContext.files.map((f) => f.path).slice(0, 3).join(', ') || repoContext.repoFullName}.`;
+  let confidenceScore = 64;
+  let uncertaintyNote = 'Generated from static inspection of repository metadata and key source files; runtime telemetry was not yet attached.';
+  let verifiedEvidence: string[] = [
+    `Connected repository: ${repoContext.repoFullName} on branch "${repoContext.branch}" (${repoContext.primaryLanguage}).`,
+    `Sampled ${repoContext.filePaths.length} file paths and read ${repoContext.files.length} source files: ${repoContext.files.map((f) => f.path).join(', ') || 'none'}.`,
+    `Latest commit: "${repoContext.recentCommits[0]?.message || 'n/a'}" (${repoContext.recentCommits[0]?.sha || 'n/a'}).`,
+  ];
+  let hypotheses: string[] = [
+    'Review error handling, timeout limits, and dependency security checks in the primary entry files.',
+    'Confirm test coverage exists for high-risk parsing, networking, or model inference routes.',
+  ];
+  let recommendedNextSteps: string[] = [
+    `Inspect ${repoContext.files[0]?.path || 'main application entrypoint'} for unhandled exceptions or missing validation.`,
+    'Generate a suggested patch in Code Fixer grounded in the connected repository.',
+    'Create and run regression checks in Test Creator before merging changes.',
+  ];
+  let analysisSource: RootCauseAnalysis['analysisSource'] = 'rule-based-fallback';
+  let modelUsed: string | undefined;
+  let fallbackReason: string | undefined =
+    'GEMINI_API_KEY is not configured in the server environment. Using transparent rule-based repository scan.';
+
+  if (ai) {
+    try {
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: [
+          `Review the connected GitHub repository below and identify the single most important real reliability, bug, error-handling, or security issue visible in the actual files and commits.`,
+          formatRepoContextBlock(repoContext),
+          `Do NOT invent files, services, or demo issues like Orders API or PostgreSQL pool exhaustion unless actually present in the repository snippets above. Cite actual file paths and commit messages.`,
+        ].join('\n\n'),
+        system_instruction:
+          'You are a principal software reliability and security engineer reviewing a real GitHub repository. Only reference files, code, and commits actually provided in the prompt.',
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              summary: { type: 'string' },
+              severity: { type: 'string', enum: ['low', 'medium', 'high', 'critical'] },
+              suspectedRootCause: { type: 'string' },
+              confidenceScore: { type: 'number' },
+              uncertaintyNote: { type: 'string' },
+              verifiedEvidence: { type: 'array', items: { type: 'string' } },
+              hypotheses: { type: 'array', items: { type: 'string' } },
+              recommendedNextSteps: { type: 'array', items: { type: 'string' } },
+            },
+            required: [
+              'title',
+              'summary',
+              'severity',
+              'suspectedRootCause',
+              'confidenceScore',
+              'uncertaintyNote',
+              'verifiedEvidence',
+              'hypotheses',
+              'recommendedNextSteps',
+            ],
+          },
+        },
+      });
+
+      const parsed = JSON.parse((interaction.output_text || '{}').trim()) as {
+        title: string;
+        summary: string;
+        severity: Incident['severity'];
+        suspectedRootCause: string;
+        confidenceScore: number;
+        uncertaintyNote: string;
+        verifiedEvidence: string[];
+        hypotheses: string[];
+        recommendedNextSteps: string[];
+      };
+
+      title = parsed.title;
+      summary = parsed.summary;
+      severity = parsed.severity;
+      suspectedRootCause = parsed.suspectedRootCause;
+      confidenceScore = Math.max(20, Math.min(95, Math.round(parsed.confidenceScore)));
+      uncertaintyNote = parsed.uncertaintyNote;
+      verifiedEvidence = parsed.verifiedEvidence;
+      hypotheses = parsed.hypotheses;
+      recommendedNextSteps = parsed.recommendedNextSteps;
+      analysisSource = 'gemini-api';
+      modelUsed = 'gemini-helium';
+      fallbackReason = undefined;
+    } catch (err) {
+      fallbackReason = `Gemini API request failed (${err instanceof Error ? err.message : 'unknown error'}). Returned rule-based repository scan.`;
+    }
+  }
+
+  const incidentId = `inc_${crypto.randomBytes(4).toString('hex')}`;
+  const incident: Incident = {
+    id: incidentId,
+    projectId,
+    title,
+    summary,
+    serviceId,
+    serviceName,
+    severity,
+    status: 'investigating',
+    assignee: 'GitHub Repo Scan',
+    createdAt: now,
+    updatedAt: now,
+    errorCount: 1,
+    source: 'instrumented',
+    tags: ['github-scan', repoContext.primaryLanguage.toLowerCase(), repoContext.branch],
+    timeline: [
+      {
+        id: `tl_${crypto.randomBytes(3).toString('hex')}`,
+        timestamp: now,
+        actor: 'Project Echo Scanner',
+        action: 'repo.scanned',
+        detail: `Scanned ${repoContext.repoFullName} (${repoContext.branch}) — read ${repoContext.files.length} files and ${repoContext.recentCommits.length} commits.`,
+      },
+    ],
+  };
+
+  const rca: RootCauseAnalysis = {
+    id: `rca_${crypto.randomBytes(4).toString('hex')}`,
+    incidentId,
+    projectId,
+    createdAt: now,
+    analysisSource,
+    modelUsed,
+    fallbackReason,
+    sourceRepo: repoContext.repoFullName,
+    sourceBranch: repoContext.branch,
+    suspectedRootCause,
+    confidenceScore,
+    uncertaintyNote,
+    verifiedEvidence,
+    hypotheses,
+    affectedServices: [serviceName],
+    recommendedNextSteps,
+  };
+
+  return { incident, rca };
 }

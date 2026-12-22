@@ -46,6 +46,7 @@ export function LandingPage() {
   }, []);
 
   const handleExploreDemo = async () => {
+    if (enteringDemo) return;
     if (user) {
       navigate('/dashboard');
       return;
@@ -54,6 +55,8 @@ export function LandingPage() {
     try {
       await loginDemo();
       navigate('/dashboard');
+    } catch {
+      navigate('/auth');
     } finally {
       setEnteringDemo(false);
     }
@@ -117,26 +120,40 @@ export function LandingPage() {
       <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-12 pb-16">
         <div className="text-center max-w-3xl mx-auto mb-12">
           <h1 className="font-display font-bold text-4xl sm:text-5xl lg:text-[58px] leading-[1.08] tracking-tight text-[var(--echo-text)] [text-wrap:balance]">
-            Software, that <span className="echo-wavy">heals</span> itself.
+            Keep your GitHub repo <span className="echo-wavy">healthy</span> automatically.
           </h1>
           <p className="mt-4 font-display font-semibold text-base sm:text-lg text-[var(--echo-accent)]">
             Predict. Simulate. Diagnose. Repair. Learn.
           </p>
           <p className="mt-3 text-sm sm:text-base text-[var(--echo-muted)] max-w-2xl mx-auto leading-relaxed">
-            An AI-powered reliability suite that watches live telemetry, predicts anomalies before outages hit,
-            rehearses failures inside a virtual digital twin, proposes code fixes, and verifies regression tests in an
-            isolated sandbox.
+            <strong>Project Echo</strong> connects directly to your GitHub repository to spot reliability risks early,
+            read your real files and recent commits, explain root causes with AI, draft reviewable code fixes, and test
+            every patch in an isolated sandbox before you approve it.
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <Link to={user ? '/dashboard' : '/auth'}>
               <EchoButton size="lg" variant="primary">
-                Get Started <ArrowRight className="w-4 h-4" />
+                {user ? 'Open Workspace' : 'Connect GitHub & Start'} <ArrowRight className="w-4 h-4" />
               </EchoButton>
             </Link>
             <EchoButton size="lg" variant="secondary" onClick={handleExploreDemo} disabled={enteringDemo}>
               <Play className="w-4 h-4" />
-              {enteringDemo ? 'Opening Demo...' : 'Explore Demo'}
+              {enteringDemo ? 'Opening Demo...' : 'Explore Live Demo'}
             </EchoButton>
+          </div>
+          <div className="mt-8 grid grid-cols-2 lg:grid-cols-4 gap-3 text-left max-w-4xl mx-auto">
+            {[
+              { n: '1', t: 'Connect Repo', d: 'Sign in with GitHub and link your repository.' },
+              { n: '2', t: 'Scan & Predict', d: 'Read files/commits & watch health trends.' },
+              { n: '3', t: 'Diagnose & Fix', d: 'AI explains bugs & drafts code patches.' },
+              { n: '4', t: 'Test & Approve', d: 'Run sandbox tests before any deploy.' },
+            ].map((item) => (
+              <div key={item.n} className="echo-window-sm bg-[var(--echo-card)] p-3">
+                <div className="text-[11px] font-bold text-[var(--echo-accent)] uppercase">Step {item.n}</div>
+                <div className="font-display font-bold text-sm text-[var(--echo-text)] mt-0.5">{item.t}</div>
+                <p className="text-[11px] text-[var(--echo-muted)] mt-0.5 leading-snug">{item.d}</p>
+              </div>
+            ))}
           </div>
         </div>
 
@@ -399,6 +416,26 @@ export function LandingPage() {
               </div>
             ))}
           </div>
+          <div className="mt-5 pt-4 border-t-2 border-[var(--echo-border-soft)] grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+            <div className="echo-window-sm bg-[var(--echo-card)] p-3.5">
+              <div className="font-display font-bold text-[var(--echo-text)]">Observe (Projects · GitHub · Monitoring · Incidents · Logs)</div>
+              <p className="text-[var(--echo-muted)] mt-1 leading-relaxed">
+                Pick a project, link your GitHub repository, track health metrics, inspect scan logs, and manage issues scoped strictly to that repo.
+              </p>
+            </div>
+            <div className="echo-window-sm bg-[var(--echo-card)] p-3.5">
+              <div className="font-display font-bold text-[var(--echo-text)]">AI &amp; Simulate (Predictor · Digital Twin · RCA · Code Fixer)</div>
+              <p className="text-[var(--echo-muted)] mt-1 leading-relaxed">
+                Forecast failure risk, rehearse virtual outages, scan real repository code for root causes, and draft reviewable before/after patches.
+              </p>
+            </div>
+            <div className="echo-window-sm bg-[var(--echo-card)] p-3.5">
+              <div className="font-display font-bold text-[var(--echo-text)]">Verify &amp; Ship (Test Creator · Sandbox · Deploys · Analytics)</div>
+              <p className="text-[var(--echo-muted)] mt-1 leading-relaxed">
+                Generate regression checks, run them safely with zero network access, approve patches before release, and track reliability over time.
+              </p>
+            </div>
+          </div>
         </EchoWindow>
       </section>
 
@@ -451,8 +488,8 @@ export function LandingPage() {
             <Link to="/dashboard" className="hover:text-[var(--echo-text)]">
               Dashboard
             </Link>
-            <button type="button" onClick={handleExploreDemo} className="hover:text-[var(--echo-text)] cursor-pointer">
-              Explore Demo
+            <button type="button" onClick={handleExploreDemo} disabled={enteringDemo} className="hover:text-[var(--echo-text)] cursor-pointer disabled:opacity-50">
+              {enteringDemo ? 'Opening Demo...' : 'Explore Demo'}
             </button>
           </div>
         </div>

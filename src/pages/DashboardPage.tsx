@@ -25,10 +25,9 @@ import {
   PastelKpiTile,
   SegmentedMeter,
   SeverityText,
-  SourceBanner,
 } from '../components/EchoUI';
 import { useProjects } from '../contexts/ProjectContext';
-import { api } from '../services/api';
+import { api, extractErrorMessage } from '../services/api';
 import type { AuditLogEntry, Incident, MetricPoint, ServiceNode } from '../types/echo';
 
 interface DashboardPayload {
@@ -51,18 +50,31 @@ interface DashboardPayload {
 }
 
 export function DashboardPage() {
-  const { activeProjectId } = useProjects();
+  const { activeProject, activeProjectId } = useProjects();
   const [range, setRange] = useState<'15m' | '1h' | '6h'>('1h');
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     if (!activeProjectId) return;
+    let cancelled = false;
     setLoading(true);
+    setError('');
     api
       .get<DashboardPayload>('/dashboard', { params: { projectId: activeProjectId, range } })
-      .then((res) => setData(res.data))
-      .finally(() => setLoading(false));
+      .then((res) => {
+        if (!cancelled) setData(res.data);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(extractErrorMessage(err, 'Unable to load dashboard telemetry.'));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [activeProjectId, range]);
 
   const summary = data?.summary;
@@ -95,10 +107,11 @@ export function DashboardPage() {
         </div>
       }
     >
-      <SourceBanner
-        title="Demo Telemetry Active"
-        detail="Metrics shown below come from the Project Echo telemetry simulator until an instrumented application posts to /api/monitoring/ingest."
-      />
+      {error && (
+        <div className="echo-window-sm bg-[var(--tint-blush)] px-4 py-2.5 text-xs font-semibold text-[#dc5a72]">
+          {error}
+        </div>
+      )}
 
       {loading && !data ? (
         <div className="echo-window p-10 text-center text-sm text-[var(--echo-muted)]">Loading project telemetry...</div>
@@ -106,8 +119,8 @@ export function DashboardPage() {
         <div className="space-y-5">
           {/* Status Logbook Pastel KPI Window */}
           <EchoWindow
-            title={`Status · ${data?.project?.name || 'Workspace'}`}
-            subtitle={data?.project?.environment || 'sandbox'}
+            title={`Status · ${data?.project?.name || activeProject?.name || 'Workspace'}`}
+            subtitle={activeProject?.repoFullName ? `${activeProject.repoFullName} (${activeProject.repoBranch || 'main'})` : data?.project?.environment || 'sandbox'}
             icon={<Activity className="w-4 h-4" />}
             tint="butter"
           >
@@ -247,16 +260,27 @@ export function DashboardPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {(data?.recentIncidents || []).map((inc) => (
-                      <tr key={inc.id} className="border-b border-[var(--echo-border-soft)]/60">
-                        <td className="py-2.5 pr-3 font-semibold text-[var(--echo-text)]">{inc.title}</td>
-                        <td className="py-2.5 px-2 text-[var(--echo-muted)] whitespace-nowrap">{inc.serviceName}</td>
-                        <td className="py-2.5 px-2 whitespace-nowrap">
-                          <SeverityText severity={inc.severity} />
+                    {(data?.recentIncidents || []).length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="py-6 text-center text-xs text-[var(--echo-muted)]">
+                          No incidents recorded for <strong>{activeProject?.name || 'this project'}</strong> yet.{' '}
+                          <Link to={activeProject?.repoFullName ? '/incidents' : '/github'} className="font-bold text-[var(--echo-accent)] underline">
+                            {activeProject?.repoFullName ? `Scan ${activeProject.repoFullName}` : 'Connect a GitHub repo'}
+                          </Link>
                         </td>
-                        <td className="py-2.5 pl-2 text-right capitalize font-medium whitespace-nowrap">{inc.status}</td>
                       </tr>
-                    ))}
+                    ) : (
+                      (data?.recentIncidents || []).map((inc) => (
+                        <tr key={inc.id} className="border-b border-[var(--echo-border-soft)]/60">
+                          <td className="py-2.5 pr-3 font-semibold text-[var(--echo-text)]">{inc.title}</td>
+                          <td className="py-2.5 px-2 text-[var(--echo-muted)] whitespace-nowrap">{inc.serviceName}</td>
+                          <td className="py-2.5 px-2 whitespace-nowrap">
+                            <SeverityText severity={inc.severity} />
+                          </td>
+                          <td className="py-2.5 pl-2 text-right capitalize font-medium whitespace-nowrap">{inc.status}</td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>

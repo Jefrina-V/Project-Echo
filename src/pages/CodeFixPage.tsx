@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Code2, GitPullRequest, ShieldCheck, Sparkles } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Code2, Github, GitPullRequest, SearchCode, ShieldCheck, Sparkles } from 'lucide-react';
 import { AppShell } from '../layouts/AppShell';
 import { EchoWindow } from '../components/EchoWindow';
-import { EchoButton, EmptyState, SourceBanner } from '../components/EchoUI';
+import { EchoButton, EmptyState } from '../components/EchoUI';
+import { useProjects } from '../contexts/ProjectContext';
 import { api, extractErrorMessage } from '../services/api';
 import type { CodeFixSuggestion, Incident } from '../types/echo';
 
 export function CodeFixPage() {
+  const { activeProject, activeProjectId } = useProjects();
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [incidentId, setIncidentId] = useState('');
   const [fixes, setFixes] = useState<CodeFixSuggestion[]>([]);
@@ -16,23 +19,66 @@ export function CodeFixPage() {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
+  const connectedRepo = activeProject?.repoFullName;
+
   const load = useCallback(async () => {
-    const [incRes, fixRes] = await Promise.all([
-      api.get<{ incidents: Incident[] }>('/incidents'),
-      api.get<{ fixes: CodeFixSuggestion[] }>('/code-fixes'),
-    ]);
-    setIncidents(incRes.data.incidents);
-    setFixes(fixRes.data.fixes);
-    setIncidentId((cur) => cur || incRes.data.incidents[0]?.id || '');
-    setSelectedFix((cur) => cur || fixRes.data.fixes[0] || null);
-  }, []);
+    if (!activeProjectId) {
+      setIncidents([]);
+      setFixes([]);
+      setIncidentId('');
+      setSelectedFix(null);
+      return;
+    }
+    try {
+      const [incRes, fixRes] = await Promise.all([
+        api.get<{ incidents: Incident[] }>('/incidents', { params: { projectId: activeProjectId } }),
+        api.get<{ fixes: CodeFixSuggestion[] }>('/code-fixes', { params: { projectId: activeProjectId } }),
+      ]);
+      const nextIncidents = incRes.data.incidents;
+      const nextFixes = fixRes.data.fixes;
+      setIncidents(nextIncidents);
+      setFixes(nextFixes);
+      setIncidentId((cur) => (nextIncidents.some((i) => i.id === cur) ? cur : nextIncidents[0]?.id || ''));
+      setSelectedFix((cur) => (cur && nextFixes.some((f) => f.id === cur.id) ? cur : nextFixes[0] || null));
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Unable to load project patches.'));
+    }
+  }, [activeProjectId]);
 
   useEffect(() => {
+    setError('');
+    setNotice('');
+    setIncidentId('');
+    setSelectedFix(null);
     void load();
   }, [load]);
 
+  const handleScanRepo = async () => {
+    if (!activeProjectId || !connectedRepo || busy) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const scanRes = await api.post<{ incident: Incident }>('/github/analyze-repo', {
+        projectId: activeProjectId,
+      });
+      setIncidents((prev) => [scanRes.data.incident, ...prev]);
+      setIncidentId(scanRes.data.incident.id);
+      const fixRes = await api.post<{ fix: CodeFixSuggestion }>('/code-fixes/generate', {
+        incidentId: scanRes.data.incident.id,
+      });
+      setFixes((prev) => [fixRes.data.fix, ...prev]);
+      setSelectedFix(fixRes.data.fix);
+      setNotice(`Scanned ${connectedRepo} and generated a grounded patch suggestion.`);
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleGenerate = async () => {
-    if (!incidentId) return;
+    if (!incidentId || busy) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -40,6 +86,9 @@ export function CodeFixPage() {
       const res = await api.post<{ fix: CodeFixSuggestion }>('/code-fixes/generate', { incidentId });
       setFixes((prev) => [res.data.fix, ...prev]);
       setSelectedFix(res.data.fix);
+      if (res.data.fix.sourceRepo) {
+        setNotice(`Generated patch grounded in connected repo ${res.data.fix.sourceRepo}.`);
+      }
     } catch (err) {
       setError(extractErrorMessage(err));
     } finally {
@@ -48,7 +97,9 @@ export function CodeFixPage() {
   };
 
   const handleQueuePr = async (fix: CodeFixSuggestion) => {
+    if (busy || fix.prNumber) return;
     setBusy(true);
+    setError('');
     setNotice('');
     try {
       const res = await api.post<{ fix: CodeFixSuggestion; prNumber: number }>(`/code-fixes/${fix.id}/queue-pr`);
@@ -65,24 +116,58 @@ export function CodeFixPage() {
   return (
     <AppShell
       title="AI Code Fix Generator"
-      subtitle="Reviewable patch suggestions with risk notes and mandatory human approval before PR creation"
+      subtitle="Reviewable patch suggestions grounded in your active project's connected GitHub repository"
     >
-      <EchoWindow title="Generate Fix Suggestion" icon={<Code2 className="w-4 h-4" />} tint="sky">
-        <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
-          <select
-            value={incidentId}
-            onChange={(e) => setIncidentId(e.target.value)}
-            className="echo-input flex-1 px-3 py-2 text-sm font-semibold"
-          >
-            {incidents.map((i) => (
-              <option key={i.id} value={i.id}>{i.title} ({i.serviceName})</option>
-            ))}
-          </select>
-          <EchoButton onClick={handleGenerate} disabled={busy || !incidentId}>
-            <Sparkles className="w-4 h-4" />
-            {busy ? 'Generating...' : 'Generate Patch'}
+      {connectedRepo ? (
+        <div className="echo-window-sm bg-[var(--tint-sky)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--echo-text)]">
+            <Github className="w-4 h-4 shrink-0" />
+            <span>
+              Connected repo: <strong className="font-mono">{connectedRepo}</strong>{' '}
+              <span className="text-[var(--echo-muted)]">({activeProject?.repoBranch || 'main'})</span>
+            </span>
+          </div>
+          <EchoButton size="sm" variant="secondary" onClick={handleScanRepo} disabled={busy}>
+            <SearchCode className="w-3.5 h-3.5" />
+            {busy ? 'Scanning...' : 'Scan Repo & Generate Patch'}
           </EchoButton>
         </div>
+      ) : (
+        <div className="echo-window-sm bg-[var(--tint-butter)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <span className="font-semibold text-[var(--echo-text)]">
+            No GitHub repository is linked to <strong>{activeProject?.name || 'this project'}</strong> yet.
+          </span>
+          <Link to="/github" className="font-bold text-[var(--echo-accent)] underline shrink-0">
+            Connect a GitHub Repo →
+          </Link>
+        </div>
+      )}
+
+      <EchoWindow title="Generate Fix Suggestion" icon={<Code2 className="w-4 h-4" />} tint="sky">
+        {incidents.length === 0 ? (
+          <div className="text-xs text-[var(--echo-muted)]">
+            No incidents recorded for <strong>{activeProject?.name || 'this project'}</strong> yet.
+            {connectedRepo
+              ? ` Click "Scan Repo & Generate Patch" above to inspect ${connectedRepo} directly.`
+              : ' Connect a repository on GitHub Repos or create an incident first.'}
+          </div>
+        ) : (
+          <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+            <select
+              value={incidentId}
+              onChange={(e) => setIncidentId(e.target.value)}
+              className="echo-input flex-1 px-3 py-2 text-sm font-semibold"
+            >
+              {incidents.map((i) => (
+                <option key={i.id} value={i.id}>{i.title} ({i.serviceName})</option>
+              ))}
+            </select>
+            <EchoButton onClick={handleGenerate} disabled={busy || !incidentId}>
+              <Sparkles className="w-4 h-4" />
+              {busy ? 'Generating...' : 'Generate Patch'}
+            </EchoButton>
+          </div>
+        )}
         {error && <div className="text-xs font-semibold text-[#dc5a72] mt-2">{error}</div>}
         {notice && <div className="text-xs font-semibold text-[var(--echo-success)] mt-2">{notice}</div>}
       </EchoWindow>
@@ -90,7 +175,10 @@ export function CodeFixPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <EchoWindow title={`Suggested Patches (${fixes.length})`} className="lg:col-span-4">
           {fixes.length === 0 ? (
-            <EmptyState title="No patches generated" description="Select an incident to propose a patch." />
+            <EmptyState
+              title="No patches generated for this project"
+              description={connectedRepo ? `Scan ${connectedRepo} or select an incident to propose a patch.` : 'Select an incident to propose a patch.'}
+            />
           ) : (
             <div className="space-y-2.5">
               {fixes.map((fix) => (
@@ -106,6 +194,7 @@ export function CodeFixPage() {
                   <div className="text-[11px] font-mono text-[var(--echo-muted)] truncate mt-0.5">{fix.filePath}</div>
                   <div className="text-[10px] text-[var(--echo-muted)] capitalize mt-1">
                     Risk: {fix.riskLevel} · Status: {fix.status}
+                    {fix.sourceRepo ? ` · ${fix.sourceRepo}` : ''}
                   </div>
                 </button>
               ))}
@@ -118,16 +207,6 @@ export function CodeFixPage() {
             <EmptyState title="Select a patch" description="Inspect before/after code diffs and risk assessments here." />
           ) : (
             <>
-              <SourceBanner
-                tone={selectedFix.analysisSource === 'gemini-api' ? 'info' : 'warning'}
-                title={
-                  selectedFix.analysisSource === 'gemini-api'
-                    ? `Gemini AI Patch (${selectedFix.modelUsed})`
-                    : 'Rule-Based Fallback Patch Template'
-                }
-                detail={selectedFix.fallbackReason || 'Generated via server-side Gemini Interactions API. Developer review is mandatory.'}
-              />
-
               <EchoWindow
                 title={selectedFix.filePath}
                 subtitle={`risk: ${selectedFix.riskLevel}`}

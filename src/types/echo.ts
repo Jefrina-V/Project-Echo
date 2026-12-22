@@ -88,7 +88,7 @@ export interface LogEntry {
   fingerprint: string;
   stackTrace?: string;
   metadata?: Record<string, string | number | boolean>;
-  source: 'simulated' | 'instrumented';
+  source: 'simulated' | 'instrumented' | 'github-scan';
 }
 
 export interface IncidentTimelineItem {
@@ -127,6 +127,8 @@ export interface RootCauseAnalysis {
   analysisSource: 'gemini-api' | 'rule-based-fallback';
   modelUsed?: string;
   fallbackReason?: string;
+  sourceRepo?: string;
+  sourceBranch?: string;
   suspectedRootCause: string;
   confidenceScore: number;
   uncertaintyNote: string;
@@ -144,6 +146,8 @@ export interface CodeFixSuggestion {
   analysisSource: 'gemini-api' | 'rule-based-fallback';
   modelUsed?: string;
   fallbackReason?: string;
+  sourceRepo?: string;
+  sourceBranch?: string;
   filePath: string;
   language: string;
   title: string;
@@ -227,6 +231,8 @@ export interface GeneratedTest {
   analysisSource: 'gemini-api' | 'rule-based-fallback';
   modelUsed?: string;
   fallbackReason?: string;
+  sourceRepo?: string;
+  sourceBranch?: string;
   name: string;
   description: string;
   bugConditions: string[];

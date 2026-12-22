@@ -13,9 +13,9 @@ import {
 } from 'recharts';
 import { AppShell } from '../layouts/AppShell';
 import { EchoWindow } from '../components/EchoWindow';
-import { EchoButton, PastelKpiTile, SourceBanner } from '../components/EchoUI';
+import { EchoButton, PastelKpiTile } from '../components/EchoUI';
 import { useProjects } from '../contexts/ProjectContext';
-import { api } from '../services/api';
+import { api, extractErrorMessage } from '../services/api';
 import type { MetricPoint } from '../types/echo';
 
 type Scenario = 'normal' | 'traffic_spike' | 'memory_leak' | 'db_slowdown';
@@ -25,6 +25,8 @@ export function MonitoringPage() {
   const [metrics, setMetrics] = useState<MetricPoint[]>([]);
   const [scenario, setScenario] = useState<Scenario>('normal');
   const [wsState, setWsState] = useState<'connecting' | 'live' | 'closed'>('connecting');
+  const [switching, setSwitching] = useState(false);
+  const [error, setError] = useState('');
   const wsRef = useRef<WebSocket | null>(null);
 
   useEffect(() => {
@@ -66,8 +68,19 @@ export function MonitoringPage() {
   }, []);
 
   const switchScenario = async (next: Scenario) => {
+    if (switching || next === scenario) return;
+    const prev = scenario;
+    setSwitching(true);
+    setError('');
     setScenario(next);
-    await api.post('/monitoring/scenario', { scenario: next });
+    try {
+      await api.post('/monitoring/scenario', { scenario: next });
+    } catch (err) {
+      setScenario(prev);
+      setError(extractErrorMessage(err));
+    } finally {
+      setSwitching(false);
+    }
   };
 
   const latest = metrics[metrics.length - 1];
@@ -93,13 +106,12 @@ export function MonitoringPage() {
         </div>
       }
     >
-      <SourceBanner
-        tone="warning"
-        title="Simulated Telemetry Stream"
-        detail="Use the Demo Telemetry Generator buttons below to inject synthetic traffic spikes, memory leaks, or DB slowdowns. Clearly separated from real instrumented ingestion (/api/monitoring/ingest)."
-      />
-
       <EchoWindow title="Demo Telemetry Generator" icon={<Zap className="w-4 h-4" />} tint="lavender">
+        {error && (
+          <div className="echo-window-sm bg-[var(--tint-blush)] px-3 py-2 text-xs font-semibold text-[#dc5a72] mb-3">
+            {error}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2.5">
           {(
             [
@@ -113,6 +125,7 @@ export function MonitoringPage() {
               key={item.id}
               size="sm"
               variant={scenario === item.id ? 'primary' : 'ghost'}
+              disabled={switching}
               onClick={() => switchScenario(item.id)}
             >
               {item.label}

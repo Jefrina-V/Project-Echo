@@ -2,9 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { Plus, ScrollText, Search } from 'lucide-react';
 import { AppShell } from '../layouts/AppShell';
 import { EchoWindow } from '../components/EchoWindow';
-import { EchoButton, EmptyState, SourceBanner } from '../components/EchoUI';
+import { EchoButton, EmptyState } from '../components/EchoUI';
 import { useProjects } from '../contexts/ProjectContext';
-import { api } from '../services/api';
+import { api, extractErrorMessage } from '../services/api';
 import type { LogEntry, ServiceNode } from '../types/echo';
 
 interface ErrorGroup {
@@ -17,40 +17,65 @@ interface ErrorGroup {
 }
 
 export function LogsPage() {
-  const { activeProjectId } = useProjects();
+  const { activeProject, activeProjectId } = useProjects();
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [groups, setGroups] = useState<ErrorGroup[]>([]);
   const [services, setServices] = useState<ServiceNode[]>([]);
+  const [scope, setScope] = useState<'project' | 'all'>('project');
   const [level, setLevel] = useState('ALL');
   const [serviceId, setServiceId] = useState('all');
   const [query, setQuery] = useState('');
   const [viewMode, setViewMode] = useState<'stream' | 'grouped'>('stream');
   const [selected, setSelected] = useState<LogEntry | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
   const load = useCallback(async () => {
-    const res = await api.get<{ logs: LogEntry[]; groups: ErrorGroup[]; services: ServiceNode[] }>('/logs', {
-      params: { projectId: 'all', level, serviceId, q: query },
-    });
-    setLogs(res.data.logs);
-    setGroups(res.data.groups);
-    setServices(res.data.services);
-    if (!selected && res.data.logs[0]) setSelected(res.data.logs[0]);
-  }, [level, serviceId, query, selected]);
+    try {
+      const targetProjectId = scope === 'all' ? 'all' : activeProjectId || 'all';
+      const res = await api.get<{ logs: LogEntry[]; groups: ErrorGroup[]; services: ServiceNode[] }>('/logs', {
+        params: { projectId: targetProjectId, level, serviceId, q: query },
+      });
+      setLogs(res.data.logs);
+      setGroups(res.data.groups);
+      setServices(res.data.services);
+      setSelected((cur) =>
+        cur && res.data.logs.some((l) => l.id === cur.id) ? cur : res.data.logs[0] || null
+      );
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Unable to load logs.'));
+    }
+  }, [activeProjectId, scope, level, serviceId, query]);
+
+  useEffect(() => {
+    setScope('project');
+    setServiceId('all');
+    setSelected(null);
+  }, [activeProjectId]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   const emitSampleLog = async (lvl: 'WARN' | 'ERROR') => {
-    await api.post('/logs/sample', {
-      projectId: activeProjectId,
-      level: lvl,
-      message:
-        lvl === 'ERROR'
-          ? 'Sample runtime exception: upstream connection reset by peer'
-          : 'Sample warning: request queue depth crossed 75% soft cap',
-    });
-    await load();
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.post('/logs/sample', {
+        projectId: activeProjectId,
+        level: lvl,
+        message:
+          lvl === 'ERROR'
+            ? 'Sample runtime exception: upstream connection reset by peer'
+            : 'Sample warning: request queue depth crossed 75% soft cap',
+      });
+      await load();
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to emit sample log.'));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const levelColor = (lvl: string) =>
@@ -66,19 +91,20 @@ export function LogsPage() {
       subtitle="Structured log search, severity filters, error grouping, and stack trace inspection"
       actions={
         <div className="flex items-center gap-2">
-          <EchoButton size="sm" variant="secondary" onClick={() => emitSampleLog('WARN')}>
+          <EchoButton size="sm" variant="secondary" disabled={busy} onClick={() => emitSampleLog('WARN')}>
             <Plus className="w-3.5 h-3.5" /> Sample WARN
           </EchoButton>
-          <EchoButton size="sm" variant="danger" onClick={() => emitSampleLog('ERROR')}>
+          <EchoButton size="sm" variant="danger" disabled={busy} onClick={() => emitSampleLog('ERROR')}>
             <Plus className="w-3.5 h-3.5" /> Sample ERROR
           </EchoButton>
         </div>
       }
     >
-      <SourceBanner
-        title="Sample Structured Logs"
-        detail="Pre-seeded demo logs correlated with sample incidents (e.g. inc_101). Click any entry to inspect stack traces and trace IDs."
-      />
+      {error && (
+        <div className="echo-window-sm bg-[var(--tint-blush)] px-4 py-2.5 text-xs font-semibold text-[#dc5a72]">
+          {error}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[200px] max-w-sm">
@@ -91,6 +117,10 @@ export function LogsPage() {
             className="echo-input w-full pl-9 pr-3 py-2 text-sm"
           />
         </div>
+        <select value={scope} onChange={(e) => { setScope(e.target.value as 'project' | 'all'); setServiceId('all'); }} className="echo-input px-3 py-2 text-xs font-semibold">
+          <option value="project">{activeProject?.name || 'Active Project'}</option>
+          <option value="all">All Projects</option>
+        </select>
         <select value={level} onChange={(e) => setLevel(e.target.value)} className="echo-input px-3 py-2 text-xs font-semibold">
           <option value="ALL">All Levels</option>
           <option value="INFO">INFO</option>
@@ -122,7 +152,14 @@ export function LogsPage() {
         >
           {viewMode === 'stream' ? (
             logs.length === 0 ? (
-              <EmptyState title="No matching logs" description="Broaden your filters or emit a sample log." />
+              <EmptyState
+                title={`No logs for ${scope === 'all' ? 'any project' : activeProject?.name || 'this project'} yet`}
+                description={
+                  activeProject?.repoFullName && scope !== 'all'
+                    ? `Scan ${activeProject.repoFullName} from Incidents or Root-Cause AI to record real repo scan logs, or emit a sample log above.`
+                    : 'Broaden your filters or emit a sample log above.'
+                }
+              />
             ) : (
               <div className="space-y-2 max-h-[460px] overflow-y-auto pr-1">
                 {logs.map((log) => (
@@ -147,6 +184,9 @@ export function LogsPage() {
               </div>
             )
           ) : (
+            groups.length === 0 ? (
+              <EmptyState title="No grouped fingerprints" description="Adjust filters or emit sample logs." />
+            ) : (
             <div className="space-y-2.5">
               {groups.map((g) => (
                 <div key={g.fingerprint} className="echo-window-sm bg-[var(--echo-card)] p-3.5">
@@ -161,6 +201,7 @@ export function LogsPage() {
                 </div>
               ))}
             </div>
+            )
           )}
         </EchoWindow>
 

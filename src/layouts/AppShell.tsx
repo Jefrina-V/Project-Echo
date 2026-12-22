@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   BarChart3,
@@ -10,6 +10,7 @@ import {
   FlaskConical,
   FolderKanban,
   GitBranch,
+  Github,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -79,13 +80,27 @@ export function AppShell({
   children: ReactNode;
 }) {
   const { user, logout } = useAuth();
-  const { projects, activeProjectId, setActiveProjectId } = useProjects();
+  const { projects, activeProject, activeProjectId, setActiveProjectId } = useProjects();
   const navigate = useNavigate();
+  const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const showRepoStrip =
+    location.pathname !== '/github' &&
+    location.pathname !== '/incidents' &&
+    location.pathname !== '/rca' &&
+    location.pathname !== '/code-fix' &&
+    location.pathname !== '/test-creator';
 
   const handleLogout = async () => {
-    await logout();
-    navigate('/');
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await logout();
+      navigate('/');
+    } finally {
+      setSigningOut(false);
+    }
   };
 
   const renderNav = (onSelect?: () => void) => (
@@ -147,9 +162,10 @@ export function AppShell({
             <button
               type="button"
               onClick={handleLogout}
+              disabled={signingOut}
               title="Sign out"
               aria-label="Sign out"
-              className="p-2 rounded-xl border-2 border-[var(--echo-border)] bg-[var(--echo-card)] hover:bg-[var(--tint-blush)] cursor-pointer shrink-0"
+              className="p-2 rounded-xl border-2 border-[var(--echo-border)] bg-[var(--echo-card)] hover:bg-[var(--tint-blush)] cursor-pointer shrink-0 disabled:opacity-50"
             >
               <LogOut className="w-3.5 h-3.5" />
             </button>
@@ -204,7 +220,7 @@ export function AppShell({
                 aria-label="Select active project"
                 value={activeProjectId}
                 onChange={(e) => setActiveProjectId(e.target.value)}
-                className="hidden md:block echo-input px-3 py-1.5 text-xs font-semibold max-w-[200px] cursor-pointer"
+                className="echo-input px-2.5 sm:px-3 py-1.5 text-xs font-semibold max-w-[140px] sm:max-w-[200px] cursor-pointer"
               >
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -218,6 +234,31 @@ export function AppShell({
         </header>
 
         <main className="flex-1 px-4 sm:px-6 py-6 max-w-[1400px] w-full mx-auto space-y-5">
+          {showRepoStrip && (
+            activeProject?.repoFullName ? (
+              <div className="echo-window-sm bg-[var(--tint-sky)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 font-semibold text-[var(--echo-text)] min-w-0">
+                  <Github className="w-4 h-4 shrink-0" />
+                  <span className="truncate">
+                    Working with repo: <strong className="font-mono">{activeProject.repoFullName}</strong>{' '}
+                    <span className="text-[var(--echo-muted)]">({activeProject.repoBranch || 'main'})</span>
+                  </span>
+                </div>
+                <Link to="/github" className="font-bold text-[var(--echo-accent)] hover:underline shrink-0">
+                  Manage Repo →
+                </Link>
+              </div>
+            ) : activeProject ? (
+              <div className="echo-window-sm bg-[var(--tint-butter)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-[var(--echo-text)]">
+                  No GitHub repository linked to <strong>{activeProject.name}</strong> yet.
+                </span>
+                <Link to="/github" className="font-bold text-[var(--echo-accent)] underline shrink-0">
+                  Connect GitHub Repo →
+                </Link>
+              </div>
+            ) : null
+          )}
           {actions && <div className="flex flex-wrap items-center justify-end gap-2.5">{actions}</div>}
           {children}
         </main>

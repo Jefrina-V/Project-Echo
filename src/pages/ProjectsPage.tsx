@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { FolderKanban, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { FolderKanban, Github, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { AppShell } from '../layouts/AppShell';
 import { EchoWindow } from '../components/EchoWindow';
 import { EchoButton, EchoModal, EmptyState, SegmentedMeter } from '../components/EchoUI';
@@ -69,17 +70,29 @@ export function ProjectsPage() {
   };
 
   const toggleMonitoring = async (p: Project) => {
-    await api.patch(`/projects/${p.id}`, { monitoringEnabled: !p.monitoringEnabled });
-    await refreshProjects();
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.patch(`/projects/${p.id}`, { monitoringEnabled: !p.monitoringEnabled });
+      await refreshProjects();
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to toggle monitoring state.'));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const confirmDelete = async () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || busy) return;
     setBusy(true);
+    setError('');
     try {
       await api.delete(`/projects/${deleteTarget.id}`);
       await refreshProjects();
       setDeleteTarget(null);
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to delete project.'));
     } finally {
       setBusy(false);
     }
@@ -95,6 +108,12 @@ export function ProjectsPage() {
         </EchoButton>
       }
     >
+      {error && !modalOpen && (
+        <div className="echo-window-sm bg-[var(--tint-blush)] px-4 py-2.5 text-xs font-semibold text-[#dc5a72]">
+          {error}
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
         <div className="relative flex-1 max-w-md">
           <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--echo-muted)]" />
@@ -141,6 +160,19 @@ export function ProjectsPage() {
                 tint={isSelected ? 'lavender' : 'default'}
               >
                 <p className="text-xs text-[var(--echo-muted)] leading-relaxed min-h-[38px]">{p.description}</p>
+                <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] bg-[var(--echo-card)] border border-[var(--echo-border-soft)] rounded-xl px-2.5 py-1.5">
+                  <span className="inline-flex items-center gap-1.5 min-w-0 font-semibold text-[var(--echo-text)]">
+                    <Github className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate font-mono">{p.repoFullName || 'No repo connected'}</span>
+                  </span>
+                  <Link
+                    to="/github"
+                    onClick={() => setActiveProjectId(p.id)}
+                    className="font-bold text-[var(--echo-accent)] hover:underline shrink-0"
+                  >
+                    {p.repoFullName ? 'Manage' : 'Connect'}
+                  </Link>
+                </div>
                 <div className="my-4">
                   <SegmentedMeter
                     label="Health Score"
@@ -150,7 +182,7 @@ export function ProjectsPage() {
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-center text-[11px] mb-4">
                   <div className="echo-window-sm bg-[var(--echo-card)] py-2">
-                    <div className="font-display font-bold text-base tabular-nums">{p.serviceCount ?? 3}</div>
+                    <div className="font-display font-bold text-base tabular-nums">{p.serviceCount ?? 0}</div>
                     <div className="text-[var(--echo-muted)]">Services</div>
                   </div>
                   <div className="echo-window-sm bg-[var(--echo-card)] py-2">

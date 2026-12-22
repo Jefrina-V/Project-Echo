@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { BarChart3 } from 'lucide-react';
 import {
   Area,
@@ -13,8 +14,9 @@ import {
 } from 'recharts';
 import { AppShell } from '../layouts/AppShell';
 import { EchoWindow } from '../components/EchoWindow';
-import { PastelKpiTile, SourceBanner } from '../components/EchoUI';
-import { api } from '../services/api';
+import { EmptyState, PastelKpiTile } from '../components/EchoUI';
+import { useProjects } from '../contexts/ProjectContext';
+import { api, extractErrorMessage } from '../services/api';
 
 interface AnalyticsData {
   summary: {
@@ -33,16 +35,32 @@ interface AnalyticsData {
 }
 
 export function AnalyticsPage() {
+  const { projects, activeProject, activeProjectId } = useProjects();
   const [data, setData] = useState<AnalyticsData | null>(null);
-  const [projectId, setProjectId] = useState('all');
+  const [projectId, setProjectId] = useState(() => activeProjectId || 'all');
+  const [error, setError] = useState('');
 
   useEffect(() => {
+    if (activeProjectId) setProjectId(activeProjectId);
+  }, [activeProjectId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setError('');
     api
       .get<AnalyticsData>('/analytics', { params: { projectId } })
-      .then((res) => setData(res.data))
-      .catch(() => {
-        setData(null);
+      .then((res) => {
+        if (!cancelled) setData(res.data);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setData(null);
+          setError(extractErrorMessage(err, 'Unable to load analytics.'));
+        }
       });
+    return () => {
+      cancelled = true;
+    };
   }, [projectId]);
 
   const s = data?.summary;
@@ -59,16 +77,17 @@ export function AnalyticsPage() {
           aria-label="Filter analytics by project"
         >
           <option value="all">All Projects</option>
-          <option value="proj_aurora">Aurora Commerce API</option>
-          <option value="proj_ledger">Pulse Ledger Service</option>
-          <option value="proj_nimbus">Nimbus Web Client</option>
+          {projects.map((p) => (
+            <option key={p.id} value={p.id}>{p.name}</option>
+          ))}
         </select>
       }
     >
-      <SourceBanner
-        title="Demo Analytics Dataset"
-        detail="Metrics reflect live records in the workspace database (seeded demo incidents plus any incidents, fixes, or test runs you create)."
-      />
+      {error && (
+        <div className="echo-window-sm bg-[var(--tint-blush)] px-4 py-2.5 text-xs font-semibold text-[#dc5a72]">
+          {error}
+        </div>
+      )}
 
       <EchoWindow title="Recovery Summary" icon={<BarChart3 className="w-4 h-4" />} tint="butter">
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -78,6 +97,25 @@ export function AnalyticsPage() {
           <PastelKpiTile label="Test Success" value={`${s?.testSuccessRatePct ?? 100}%`} subtext={`${s?.totalTestsRun ?? 0} runs`} tone="lavender" />
         </div>
       </EchoWindow>
+
+      {data && (s?.totalIncidents ?? 0) === 0 && projectId !== 'all' && (
+        <EmptyState
+          title={`No analytics recorded for ${projects.find((p) => p.id === projectId)?.name || activeProject?.name || 'this project'} yet`}
+          description={
+            activeProject?.repoFullName
+              ? `Scan ${activeProject.repoFullName} on Incidents or Root-Cause AI to start tracking repo-specific reliability metrics.`
+              : 'Connect a GitHub repository on GitHub Repos or log an incident to start tracking metrics.'
+          }
+          action={
+            <Link
+              to={activeProject?.repoFullName ? '/incidents' : '/github'}
+              className="text-xs font-bold text-[var(--echo-accent)] underline"
+            >
+              {activeProject?.repoFullName ? `Go to Incidents to Scan ${activeProject.repoFullName} →` : 'Connect a GitHub Repo →'}
+            </Link>
+          }
+        />
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <EchoWindow title="Incident Trends (7 Days)" subtitle="detected vs resolved" className="lg:col-span-7">

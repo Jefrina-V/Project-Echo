@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Play, Sparkles, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Check, Github, Play, SearchCode, Sparkles, X } from 'lucide-react';
 import { AppShell } from '../layouts/AppShell';
 import { EchoWindow } from '../components/EchoWindow';
-import { EchoButton, EmptyState, SourceBanner } from '../components/EchoUI';
+import { EchoButton, EmptyState } from '../components/EchoUI';
+import { useProjects } from '../contexts/ProjectContext';
 import { api, extractErrorMessage } from '../services/api';
 import type { GeneratedTest, Incident, TestExecution } from '../types/echo';
 
 export function TestCreatorPage() {
+  const { activeProject, activeProjectId } = useProjects();
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [selectedIncidentId, setSelectedIncidentId] = useState('');
   const [tests, setTests] = useState<GeneratedTest[]>([]);
@@ -15,24 +18,53 @@ export function TestCreatorPage() {
   const [lastExec, setLastExec] = useState<TestExecution | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const connectedRepo = activeProject?.repoFullName;
 
   const load = useCallback(async () => {
-    const [incRes, testRes] = await Promise.all([
-      api.get<{ incidents: Incident[] }>('/incidents'),
-      api.get<{ tests: GeneratedTest[] }>('/tests', { params: { projectId: 'all' } }),
-    ]);
-    const sortedInc = [...incRes.data.incidents].sort((a, b) => (a.status === 'resolved' ? -1 : b.status === 'resolved' ? 1 : 0));
-    setIncidents(sortedInc);
-    setSelectedIncidentId((cur) => cur || sortedInc[0]?.id || '');
-    setTests(testRes.data.tests);
-    setActiveTest((cur) => {
-      const next = cur ? testRes.data.tests.find((t) => t.id === cur.id) || testRes.data.tests[0] || null : testRes.data.tests[0] || null;
-      if (next && !cur) setEditableCode(next.code);
-      return next;
-    });
-  }, []);
+    if (!activeProjectId) {
+      setIncidents([]);
+      setTests([]);
+      setSelectedIncidentId('');
+      setActiveTest(null);
+      setEditableCode('');
+      return;
+    }
+    try {
+      const [incRes, testRes] = await Promise.all([
+        api.get<{ incidents: Incident[] }>('/incidents', { params: { projectId: activeProjectId } }),
+        api.get<{ tests: GeneratedTest[] }>('/tests', { params: { projectId: activeProjectId } }),
+      ]);
+      const sortedInc = [...incRes.data.incidents].sort((a, b) =>
+        a.status === 'resolved' ? -1 : b.status === 'resolved' ? 1 : 0
+      );
+      setIncidents(sortedInc);
+      setSelectedIncidentId((cur) => (sortedInc.some((i) => i.id === cur) ? cur : sortedInc[0]?.id || ''));
+      setTests(testRes.data.tests);
+      setActiveTest((cur) => {
+        const next = cur
+          ? testRes.data.tests.find((t) => t.id === cur.id) || testRes.data.tests[0] || null
+          : testRes.data.tests[0] || null;
+        if (next && (!cur || cur.id !== next.id)) {
+          setEditableCode(next.code);
+        } else if (!next) {
+          setEditableCode('');
+        }
+        return next;
+      });
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Unable to load project tests.'));
+    }
+  }, [activeProjectId]);
 
   useEffect(() => {
+    setError('');
+    setNotice('');
+    setSelectedIncidentId('');
+    setActiveTest(null);
+    setEditableCode('');
+    setLastExec(null);
     void load();
   }, [load]);
 
@@ -42,8 +74,30 @@ export function TestCreatorPage() {
     setLastExec(null);
   };
 
+  const handleScanAndGenerateTest = async () => {
+    if (!activeProjectId || !connectedRepo || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const scanRes = await api.post<{ incident: Incident }>('/github/analyze-repo', {
+        projectId: activeProjectId,
+      });
+      setIncidents((prev) => [scanRes.data.incident, ...prev]);
+      setSelectedIncidentId(scanRes.data.incident.id);
+      const res = await api.post<{ test: GeneratedTest }>('/tests/generate', {
+        incidentId: scanRes.data.incident.id,
+      });
+      setTests((prev) => [res.data.test, ...prev]);
+      selectTest(res.data.test);
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleGenerate = async () => {
-    if (!selectedIncidentId) return;
+    if (!selectedIncidentId || busy) return;
     setBusy(true);
     setError('');
     try {
@@ -58,9 +112,10 @@ export function TestCreatorPage() {
   };
 
   const handleRunSandbox = async () => {
-    if (!activeTest) return;
+    if (!activeTest || busy || !editableCode.trim()) return;
     setBusy(true);
     setError('');
+    setNotice('');
     try {
       await api.patch(`/tests/${activeTest.id}`, { code: editableCode });
       const res = await api.post<{ execution: TestExecution }>('/tests/execute', {
@@ -77,41 +132,89 @@ export function TestCreatorPage() {
   };
 
   const handleApproval = async (status: 'approved' | 'rejected') => {
-    if (!activeTest) return;
-    await api.patch(`/tests/${activeTest.id}`, { approvalStatus: status, code: editableCode });
-    await load();
+    if (!activeTest || busy) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await api.patch(`/tests/${activeTest.id}`, { approvalStatus: status, code: editableCode });
+      await load();
+      setNotice(`Test marked as ${status}.`);
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
     <AppShell
       title="Self-Learning Test Creator"
-      subtitle="Convert resolved incidents into regression tests, edit, validate in sandbox, and approve into the suite"
+      subtitle="Generate regression tests scoped strictly to your active project and connected GitHub repository"
     >
-      <EchoWindow title="Learn from an Incident" icon={<Sparkles className="w-4 h-4" />} tint="mint">
-        <div className="flex flex-col sm:flex-row gap-3">
-          <select
-            value={selectedIncidentId}
-            onChange={(e) => setSelectedIncidentId(e.target.value)}
-            className="echo-input flex-1 px-3 py-2 text-sm font-semibold"
-          >
-            {incidents.map((inc) => (
-              <option key={inc.id} value={inc.id}>
-                [{inc.status.toUpperCase()}] {inc.title} ({inc.serviceName})
-              </option>
-            ))}
-          </select>
-          <EchoButton onClick={handleGenerate} disabled={busy || !selectedIncidentId}>
-            <Sparkles className="w-4 h-4" />
-            {busy ? 'Generating...' : 'Generate Regression Test'}
+      {connectedRepo ? (
+        <div className="echo-window-sm bg-[var(--tint-sky)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--echo-text)]">
+            <Github className="w-4 h-4 shrink-0" />
+            <span>
+              Connected repo: <strong className="font-mono">{connectedRepo}</strong>{' '}
+              <span className="text-[var(--echo-muted)]">({activeProject?.repoBranch || 'main'})</span>
+            </span>
+          </div>
+          <EchoButton size="sm" variant="secondary" onClick={handleScanAndGenerateTest} disabled={busy}>
+            <SearchCode className="w-3.5 h-3.5" />
+            {busy ? 'Scanning...' : 'Scan Repo & Create Test'}
           </EchoButton>
         </div>
+      ) : (
+        <div className="echo-window-sm bg-[var(--tint-butter)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <span className="font-semibold text-[var(--echo-text)]">
+            No GitHub repository is linked to <strong>{activeProject?.name || 'this project'}</strong> yet.
+          </span>
+          <Link to="/github" className="font-bold text-[var(--echo-accent)] underline shrink-0">
+            Connect a GitHub Repo →
+          </Link>
+        </div>
+      )}
+
+      <EchoWindow title="Learn from an Incident" icon={<Sparkles className="w-4 h-4" />} tint="mint">
+        {incidents.length === 0 ? (
+          <div className="text-xs text-[var(--echo-muted)]">
+            No incidents recorded for <strong>{activeProject?.name || 'this project'}</strong> yet.
+            {connectedRepo
+              ? ` Click "Scan Repo & Create Test" above to generate a test from ${connectedRepo}.`
+              : ' Connect a repository on GitHub Repos or create an incident first.'}
+          </div>
+        ) : (
+          <div className="flex flex-col sm:flex-row gap-3">
+            <select
+              value={selectedIncidentId}
+              onChange={(e) => setSelectedIncidentId(e.target.value)}
+              className="echo-input flex-1 px-3 py-2 text-sm font-semibold"
+            >
+              {incidents.map((inc) => (
+                <option key={inc.id} value={inc.id}>
+                  [{inc.status.toUpperCase()}] {inc.title} ({inc.serviceName})
+                </option>
+              ))}
+            </select>
+            <EchoButton onClick={handleGenerate} disabled={busy || !selectedIncidentId}>
+              <Sparkles className="w-4 h-4" />
+              {busy ? 'Generating...' : 'Generate Regression Test'}
+            </EchoButton>
+          </div>
+        )}
         {error && <div className="text-xs font-semibold text-[#dc5a72] mt-2">{error}</div>}
+        {notice && <div className="text-xs font-semibold text-[var(--echo-success)] mt-2">{notice}</div>}
       </EchoWindow>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <EchoWindow title={`Generated Suite (${tests.length})`} className="lg:col-span-4">
           {tests.length === 0 ? (
-            <EmptyState title="No generated tests" description="Pick a resolved incident above to synthesize a regression check." />
+            <EmptyState
+              title="No generated tests for this project"
+              description={connectedRepo ? `Scan ${connectedRepo} or pick an incident to synthesize a regression check.` : 'Pick an incident above to synthesize a regression check.'}
+            />
           ) : (
             <div className="space-y-2.5">
               {tests.map((t) => (
@@ -127,6 +230,7 @@ export function TestCreatorPage() {
                   <div className="text-[11px] text-[var(--echo-muted)] mt-0.5 truncate">{t.incidentTitle}</div>
                   <div className="text-[10px] text-[var(--echo-muted)] capitalize mt-1">
                     {t.approvalStatus} · Last run: {t.lastRunStatus || 'not run'} · Est. {t.coverageEstimatePct ?? 80}% cov
+                    {t.sourceRepo ? ` · ${t.sourceRepo}` : ''}
                   </div>
                 </button>
               ))}
@@ -139,12 +243,6 @@ export function TestCreatorPage() {
             <EmptyState title="Select a test case" description="Review, edit, and execute regression tests inside the isolated VM sandbox." />
           ) : (
             <>
-              <SourceBanner
-                tone={activeTest.analysisSource === 'gemini-api' ? 'info' : 'warning'}
-                title={activeTest.analysisSource === 'gemini-api' ? 'Gemini AI Generated Test' : 'Rule-Based Regression Test Template'}
-                detail={activeTest.fallbackReason || 'Generated from incident root cause. Always execute and review before approving.'}
-              />
-
               <EchoWindow title={activeTest.name} subtitle={`status: ${activeTest.approvalStatus}`}>
                 <p className="text-xs text-[var(--echo-muted)] mb-3">{activeTest.description}</p>
                 <div className="mb-3 flex flex-wrap gap-2 text-[11px]">
@@ -164,15 +262,15 @@ export function TestCreatorPage() {
                 />
 
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-                  <EchoButton onClick={handleRunSandbox} disabled={busy}>
+                  <EchoButton onClick={handleRunSandbox} disabled={busy || !editableCode.trim()}>
                     <Play className="w-4 h-4" />
                     {busy ? 'Running...' : 'Run in Isolated Sandbox'}
                   </EchoButton>
                   <div className="flex items-center gap-2">
-                    <EchoButton variant="mint" size="sm" onClick={() => handleApproval('approved')}>
+                    <EchoButton variant="mint" size="sm" disabled={busy} onClick={() => handleApproval('approved')}>
                       <Check className="w-3.5 h-3.5" /> Approve into Suite
                     </EchoButton>
-                    <EchoButton variant="danger" size="sm" onClick={() => handleApproval('rejected')}>
+                    <EchoButton variant="danger" size="sm" disabled={busy} onClick={() => handleApproval('rejected')}>
                       <X className="w-3.5 h-3.5" /> Reject
                     </EchoButton>
                   </div>

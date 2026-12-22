@@ -12,22 +12,28 @@ import {
 } from 'recharts';
 import { AppShell } from '../layouts/AppShell';
 import { EchoWindow } from '../components/EchoWindow';
-import { EchoButton, PastelKpiTile, SegmentedMeter, SourceBanner } from '../components/EchoUI';
+import { EchoButton, PastelKpiTile, SegmentedMeter } from '../components/EchoUI';
 import { useProjects } from '../contexts/ProjectContext';
-import { api } from '../services/api';
+import { api, extractErrorMessage } from '../services/api';
 import type { PredictionSnapshot } from '../types/echo';
 
 export function PredictionsPage() {
-  const { activeProjectId } = useProjects();
+  const { activeProject, activeProjectId } = useProjects();
   const [prediction, setPrediction] = useState<PredictionSnapshot | null>(null);
   const [running, setRunning] = useState(false);
+  const [error, setError] = useState('');
 
   const load = useCallback(async () => {
     if (!activeProjectId) return;
-    const res = await api.get<{ prediction: PredictionSnapshot }>('/predictions', {
-      params: { projectId: activeProjectId },
-    });
-    setPrediction(res.data.prediction);
+    setError('');
+    try {
+      const res = await api.get<{ prediction: PredictionSnapshot }>('/predictions', {
+        params: { projectId: activeProjectId },
+      });
+      setPrediction(res.data.prediction);
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    }
   }, [activeProjectId]);
 
   useEffect(() => {
@@ -35,13 +41,16 @@ export function PredictionsPage() {
   }, [load]);
 
   const runFresh = async () => {
-    if (!activeProjectId) return;
+    if (!activeProjectId || running) return;
     setRunning(true);
+    setError('');
     try {
       const res = await api.post<{ prediction: PredictionSnapshot }>('/predictions/run', {
         projectId: activeProjectId,
       });
       setPrediction(res.data.prediction);
+    } catch (err) {
+      setError(extractErrorMessage(err));
     } finally {
       setRunning(false);
     }
@@ -58,17 +67,20 @@ export function PredictionsPage() {
         </EchoButton>
       }
     >
-      <SourceBanner
-        title="Probabilistic Estimate"
-        detail={
-          prediction?.caveat ||
-          'High risk indicates elevated anomaly similarity against baseline telemetry—not a guaranteed failure.'
-        }
-      />
+      {error && (
+        <div className="echo-window-sm bg-[var(--tint-blush)] px-4 py-2.5 text-xs font-semibold text-[#dc5a72]">
+          {error}
+        </div>
+      )}
 
       {prediction && (
         <div className="space-y-5">
-          <EchoWindow title={prediction.modelName} subtitle={`${prediction.sampleSize} samples analyzed`} icon={<BrainCircuit className="w-4 h-4" />} tint="butter">
+          <EchoWindow
+            title={prediction.modelName}
+            subtitle={`${activeProject?.repoFullName || activeProject?.name || 'Active project'} · ${prediction.sampleSize} samples analyzed`}
+            icon={<BrainCircuit className="w-4 h-4" />}
+            tint="butter"
+          >
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mb-4">
               <PastelKpiTile
                 label="Failure Risk"

@@ -2,9 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { FlaskConical, Lock, Play } from 'lucide-react';
 import { AppShell } from '../layouts/AppShell';
 import { EchoWindow } from '../components/EchoWindow';
-import { EchoButton, PastelKpiTile, SourceBanner } from '../components/EchoUI';
+import { EchoButton, EmptyState, PastelKpiTile } from '../components/EchoUI';
 import { useProjects } from '../contexts/ProjectContext';
-import { api } from '../services/api';
+import { api, extractErrorMessage } from '../services/api';
 import type { TestExecution } from '../types/echo';
 
 const BUILTIN_SUITES = [
@@ -48,28 +48,45 @@ console.log('Security policy check passed: isolated sandbox denies host globals.
 ];
 
 export function TestingPage() {
-  const { activeProjectId } = useProjects();
+  const { activeProject, activeProjectId } = useProjects();
   const [executions, setExecutions] = useState<TestExecution[]>([]);
   const [selectedLog, setSelectedLog] = useState<TestExecution | null>(null);
+  const [scope, setScope] = useState<'project' | 'all'>('project');
   const [customName, setCustomName] = useState('Custom Sandbox Check');
   const [customType, setCustomType] = useState<'unit' | 'integration' | 'regression'>('unit');
   const [customCode, setCustomCode] = useState(
     `const latencyMs = 142;\nassert.ok(latencyMs < 250, 'Latency must remain under SLA');\nconsole.log('Custom check passed: ' + latencyMs + 'ms');`
   );
   const [running, setRunning] = useState(false);
+  const [error, setError] = useState('');
 
   const load = useCallback(async () => {
-    const res = await api.get<{ executions: TestExecution[] }>('/tests', { params: { projectId: 'all' } });
-    setExecutions(res.data.executions);
-    setSelectedLog((cur) => cur || res.data.executions[0] || null);
-  }, []);
+    setError('');
+    try {
+      const targetProjectId = scope === 'all' ? 'all' : activeProjectId || 'all';
+      const res = await api.get<{ executions: TestExecution[] }>('/tests', { params: { projectId: targetProjectId } });
+      setExecutions(res.data.executions);
+      setSelectedLog((cur) =>
+        cur && res.data.executions.some((e) => e.id === cur.id) ? cur : res.data.executions[0] || null
+      );
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    }
+  }, [activeProjectId, scope]);
+
+  useEffect(() => {
+    setScope('project');
+    setSelectedLog(null);
+  }, [activeProjectId]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   const runSuite = async (suite: { name: string; testType: 'unit' | 'integration' | 'regression'; code: string }) => {
+    if (running || !suite.code.trim()) return;
     setRunning(true);
+    setError('');
     try {
       const res = await api.post<{ execution: TestExecution }>('/tests/execute', {
         projectId: activeProjectId,
@@ -79,6 +96,8 @@ export function TestingPage() {
       });
       setExecutions((prev) => [res.data.execution, ...prev]);
       setSelectedLog(res.data.execution);
+    } catch (err) {
+      setError(extractErrorMessage(err));
     } finally {
       setRunning(false);
     }
@@ -93,11 +112,18 @@ export function TestingPage() {
     <AppShell
       title="Testing & Validation"
       subtitle="Execute unit, integration, and regression tests inside an isolated restricted sandbox"
+      actions={
+        <select value={scope} onChange={(e) => setScope(e.target.value as 'project' | 'all')} className="echo-input px-3 py-1.5 text-xs font-semibold">
+          <option value="project">{activeProject?.name || 'Active Project'}</option>
+          <option value="all">All Projects</option>
+        </select>
+      }
     >
-      <SourceBanner
-        title="Sandbox Isolation Policy"
-        detail="Executes tests in an isolated Node VM (1200ms timeout, network disabled, filesystem disabled, production secrets blocked). Docker Compose blueprint enforces identical container limits."
-      />
+      {error && (
+        <div className="echo-window-sm bg-[var(--tint-blush)] px-4 py-2.5 text-xs font-semibold text-[#dc5a72]">
+          {error}
+        </div>
+      )}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <PastelKpiTile label="Total Runs" value={executions.length} subtext="recorded executions" tone="sky" />
@@ -140,7 +166,7 @@ export function TestingPage() {
             />
             <EchoButton
               size="sm"
-              disabled={running}
+              disabled={running || !customCode.trim()}
               onClick={() => runSuite({ name: customName, testType: customType, code: customCode })}
               className="w-full"
             >
@@ -151,31 +177,35 @@ export function TestingPage() {
 
         <div className="lg:col-span-7 space-y-5">
           <EchoWindow title="Execution History">
-            <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
-              {executions.map((ex) => (
-                <button
-                  key={ex.id}
-                  type="button"
-                  onClick={() => setSelectedLog(ex)}
-                  className={`w-full text-left echo-window-sm p-3 flex items-center justify-between gap-2 cursor-pointer ${
-                    selectedLog?.id === ex.id ? 'bg-[var(--tint-sky)]' : 'bg-[var(--echo-card)]'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold truncate">{ex.suiteName}</div>
-                    <div className="text-[11px] text-[var(--echo-muted)] capitalize">
-                      {ex.testType} · {new Date(ex.executedAt).toLocaleTimeString()}
+            {executions.length === 0 ? (
+              <EmptyState title="No test runs yet" description="Run a built-in suite or execute a custom check to inspect sandbox logs here." />
+            ) : (
+              <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
+                {executions.map((ex) => (
+                  <button
+                    key={ex.id}
+                    type="button"
+                    onClick={() => setSelectedLog(ex)}
+                    className={`w-full text-left echo-window-sm p-3 flex items-center justify-between gap-2 cursor-pointer ${
+                      selectedLog?.id === ex.id ? 'bg-[var(--tint-sky)]' : 'bg-[var(--echo-card)]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold truncate">{ex.suiteName}</div>
+                      <div className="text-[11px] text-[var(--echo-muted)] capitalize">
+                        {ex.testType} · {new Date(ex.executedAt).toLocaleTimeString()}
+                      </div>
                     </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className={`text-xs font-bold uppercase ${ex.status === 'passed' ? 'text-[var(--echo-success)]' : 'text-[var(--echo-critical)]'}`}>
-                      {ex.status}
+                    <div className="text-right shrink-0">
+                      <div className={`text-xs font-bold uppercase ${ex.status === 'passed' ? 'text-[var(--echo-success)]' : 'text-[var(--echo-critical)]'}`}>
+                        {ex.status}
+                      </div>
+                      <div className="text-[10px] font-mono tabular-nums text-[var(--echo-muted)]">{ex.durationMs}ms</div>
                     </div>
-                    <div className="text-[10px] font-mono tabular-nums text-[var(--echo-muted)]">{ex.durationMs}ms</div>
-                  </div>
-                </button>
-              ))}
-            </div>
+                  </button>
+                ))}
+              </div>
+            )}
           </EchoWindow>
 
           {selectedLog && (

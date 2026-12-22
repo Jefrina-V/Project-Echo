@@ -2,11 +2,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Rocket, RotateCcw, XCircle } from 'lucide-react';
 import { AppShell } from '../layouts/AppShell';
 import { EchoWindow } from '../components/EchoWindow';
-import { EchoButton, EmptyState, SourceBanner } from '../components/EchoUI';
+import { EchoButton, EmptyState } from '../components/EchoUI';
+import { useProjects } from '../contexts/ProjectContext';
 import { api, extractErrorMessage } from '../services/api';
 import type { CodeFixSuggestion, DeploymentRecord } from '../types/echo';
 
 export function DeploymentsPage() {
+  const { activeProject, activeProjectId } = useProjects();
+  const [scope, setScope] = useState<'project' | 'all'>('project');
   const [deployments, setDeployments] = useState<DeploymentRecord[]>([]);
   const [fixes, setFixes] = useState<CodeFixSuggestion[]>([]);
   const [selected, setSelected] = useState<DeploymentRecord | null>(null);
@@ -14,14 +17,27 @@ export function DeploymentsPage() {
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
-    const res = await api.get<{ deployments: DeploymentRecord[]; fixes: CodeFixSuggestion[] }>('/deployments');
-    setDeployments(res.data.deployments);
-    setFixes(res.data.fixes);
-    setSelected((cur) => {
-      if (!cur) return res.data.deployments[0] || null;
-      return res.data.deployments.find((d) => d.id === cur.id) || res.data.deployments[0] || null;
-    });
-  }, []);
+    setError('');
+    try {
+      const targetProjectId = scope === 'all' ? 'all' : activeProjectId || 'all';
+      const res = await api.get<{ deployments: DeploymentRecord[]; fixes: CodeFixSuggestion[] }>('/deployments', {
+        params: { projectId: targetProjectId },
+      });
+      setDeployments(res.data.deployments);
+      setFixes(res.data.fixes);
+      setSelected((cur) => {
+        if (!cur) return res.data.deployments[0] || null;
+        return res.data.deployments.find((d) => d.id === cur.id) || res.data.deployments[0] || null;
+      });
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    }
+  }, [activeProjectId, scope]);
+
+  useEffect(() => {
+    setScope('project');
+    setSelected(null);
+  }, [activeProjectId]);
 
   useEffect(() => {
     void load();
@@ -46,12 +62,13 @@ export function DeploymentsPage() {
     <AppShell
       title="Approval & Deployment"
       subtitle="Human-in-the-loop patch approval, pull request review, deployment gate, and rollback controls"
+      actions={
+        <select value={scope} onChange={(e) => setScope(e.target.value as 'project' | 'all')} className="echo-input px-3 py-1.5 text-xs font-semibold">
+          <option value="project">{activeProject?.name || 'Active Project'}</option>
+          <option value="all">All Projects</option>
+        </select>
+      }
     >
-      <SourceBanner
-        title="Mandatory Human Approval Gate"
-        detail="No patch can be deployed until an authorized engineer explicitly clicks Approve. Every approval, rejection, deployment, and rollback is audit-logged."
-      />
-
       {error && (
         <div className="echo-window-sm bg-[var(--tint-blush)] px-4 py-2.5 text-xs font-semibold text-[#dc5a72]">
           {error}

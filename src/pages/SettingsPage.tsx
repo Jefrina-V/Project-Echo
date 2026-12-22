@@ -5,6 +5,7 @@ import { EchoWindow } from '../components/EchoWindow';
 import { EchoButton } from '../components/EchoUI';
 import { MoodThemeBar } from '../components/MoodThemeBar';
 import { useAuth } from '../contexts/AuthContext';
+import { useProjects } from '../contexts/ProjectContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { api, extractErrorMessage } from '../services/api';
 import type { AuditLogEntry, PublicUser } from '../types/echo';
@@ -23,6 +24,7 @@ interface SettingsPayload {
 
 export function SettingsPage() {
   const { refreshUser } = useAuth();
+  const { activeProject } = useProjects();
   const { mode, mood } = useTheme();
   const [payload, setPayload] = useState<SettingsPayload | null>(null);
   const [name, setName] = useState('');
@@ -33,6 +35,8 @@ export function SettingsPage() {
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
@@ -56,23 +60,29 @@ export function SettingsPage() {
 
   const saveProfile = async (e: FormEvent) => {
     e.preventDefault();
+    if (savingProfile) return;
+    setSavingProfile(true);
     setNotice('');
     setError('');
     try {
       await api.patch('/settings/profile', {
-        name,
-        team,
+        name: name.trim(),
+        team: team.trim(),
         preferences: { theme: mode, mood, emailAlerts, criticalPush, weeklyDigest },
       });
       await refreshUser();
       setNotice('Profile and preferences saved.');
     } catch (err) {
       setError(extractErrorMessage(err));
+    } finally {
+      setSavingProfile(false);
     }
   };
 
   const changePassword = async (e: FormEvent) => {
     e.preventDefault();
+    if (savingPassword) return;
+    setSavingPassword(true);
     setNotice('');
     setError('');
     try {
@@ -82,6 +92,8 @@ export function SettingsPage() {
       setNotice(res.data.message);
     } catch (err) {
       setError(extractErrorMessage(err));
+    } finally {
+      setSavingPassword(false);
     }
   };
 
@@ -99,7 +111,7 @@ export function SettingsPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block text-xs font-semibold space-y-1">
                 <span>Full name</span>
-                <input value={name} onChange={(e) => setName(e.target.value)} className="echo-input w-full px-3 py-2 text-sm" />
+                <input required minLength={2} value={name} onChange={(e) => setName(e.target.value)} className="echo-input w-full px-3 py-2 text-sm" />
               </label>
               <label className="block text-xs font-semibold space-y-1">
                 <span>Team</span>
@@ -131,7 +143,9 @@ export function SettingsPage() {
               ))}
             </div>
 
-            <EchoButton type="submit">Save Preferences</EchoButton>
+            <EchoButton type="submit" disabled={savingProfile}>
+              {savingProfile ? 'Saving...' : 'Save Preferences'}
+            </EchoButton>
           </form>
         </EchoWindow>
 
@@ -146,7 +160,9 @@ export function SettingsPage() {
                 <span>New password (8+ chars)</span>
                 <input type="password" required minLength={8} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="echo-input w-full px-3 py-2 text-sm" />
               </label>
-              <EchoButton type="submit" variant="secondary">Update Password</EchoButton>
+              <EchoButton type="submit" variant="secondary" disabled={savingPassword}>
+                {savingPassword ? 'Updating...' : 'Update Password'}
+              </EchoButton>
             </form>
           </EchoWindow>
 
@@ -162,6 +178,14 @@ export function SettingsPage() {
                 <span className="font-semibold">GitHub API Token</span>
                 <span className={payload?.integrations.githubConfigured ? 'text-[var(--echo-success)] font-bold' : 'text-[var(--echo-warning)] font-bold'}>
                   {payload?.integrations.githubConfigured ? 'Connected' : 'Demo sandbox mode'}
+                </span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-[var(--echo-border-soft)] gap-2">
+                <span className="font-semibold">Active Project Repo</span>
+                <span className="font-mono text-right truncate">
+                  {activeProject?.repoFullName
+                    ? `${activeProject.repoFullName} (${activeProject.repoBranch || 'main'})`
+                    : 'Not linked yet'}
                 </span>
               </div>
               <div className="flex justify-between py-1 border-b border-[var(--echo-border-soft)]">

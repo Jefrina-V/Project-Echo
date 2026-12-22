@@ -2,10 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { GitBranch, GitCommit, Github, Unplug, Webhook } from 'lucide-react';
 import { AppShell } from '../layouts/AppShell';
 import { EchoWindow } from '../components/EchoWindow';
-import { EchoButton, EmptyState, SourceBanner } from '../components/EchoUI';
+import { EchoButton, EmptyState } from '../components/EchoUI';
 import { GitHubOAuthButton } from '../components/GitHubOAuthButton';
 import { useProjects } from '../contexts/ProjectContext';
-import { api } from '../services/api';
+import { api, extractErrorMessage } from '../services/api';
 import type { RepoConnection } from '../types/echo';
 
 interface RepoSummary {
@@ -47,11 +47,15 @@ export function GitHubPage() {
       setAvailableRepos(statusRes.data.availableRepos);
       setConnection(statusRes.data.connection);
       setSelectedRepo(statusRes.data.connection?.repoFullName || statusRes.data.availableRepos[0]?.fullName || '');
-      setSelectedBranch(statusRes.data.connection?.selectedBranch || 'main');
+      const defaultBr =
+        statusRes.data.connection?.selectedBranch ||
+        statusRes.data.availableRepos[0]?.defaultBranch ||
+        'main';
+      setSelectedBranch(defaultBr);
       setOauthConnected(Boolean(oauthRes.data.oauthConnected));
       setOauthLogin(oauthRes.data.githubUser?.login || null);
-    } catch {
-      setError('Unable to load GitHub integration status.');
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Unable to load GitHub integration status.'));
     }
   }, [activeProjectId]);
 
@@ -64,14 +68,16 @@ export function GitHubPage() {
     setBusy(true);
     setError('');
     try {
+      const repoMeta = availableRepos.find((r) => r.fullName === selectedRepo);
       await api.post('/github/connect', {
         projectId: activeProjectId,
         repoFullName: selectedRepo,
-        branch: selectedBranch || 'main',
+        branch: selectedBranch.trim() || repoMeta?.defaultBranch || 'main',
+        defaultBranch: repoMeta?.defaultBranch || selectedBranch.trim() || 'main',
       });
       await Promise.all([load(), refreshProjects()]);
-    } catch {
-      setError('Failed to connect repository.');
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to connect repository.'));
     } finally {
       setBusy(false);
     }
@@ -133,11 +139,6 @@ export function GitHubPage() {
       title="GitHub Repository Integration"
       subtitle="Connect repositories, track commit history, select branches, and manage webhooks"
     >
-      <SourceBanner
-        tone={mode === 'live' ? 'info' : 'warning'}
-        title={mode === 'live' ? 'Live GitHub API Connected' : 'Demo Sandbox Repository Mode'}
-        detail={note || 'Connect your GitHub account via OAuth below (or optionally set GITHUB_TOKEN) to query real GitHub repositories and commits.'}
-      />
       {error && (
         <div className="echo-window-sm bg-[var(--tint-blush)] px-4 py-2.5 text-xs font-semibold text-[#dc5a72]">
           {error}
@@ -151,8 +152,14 @@ export function GitHubPage() {
               <span>Select repository</span>
               <select
                 value={selectedRepo}
-                onChange={(e) => setSelectedRepo(e.target.value)}
-                className="echo-input w-full px-3 py-2 text-sm"
+                onChange={(e) => {
+                  const nextRepo = e.target.value;
+                  setSelectedRepo(nextRepo);
+                  const meta = availableRepos.find((r) => r.fullName === nextRepo);
+                  if (meta?.defaultBranch) setSelectedBranch(meta.defaultBranch);
+                }}
+                disabled={busy || availableRepos.length === 0}
+                className="echo-input w-full px-3 py-2 text-sm disabled:opacity-50"
               >
                 {availableRepos.map((r) => (
                   <option key={r.fullName} value={r.fullName}>
@@ -248,8 +255,9 @@ export function GitHubPage() {
                   <div className="text-[11px] text-[var(--echo-muted)] font-semibold">Branch</div>
                   <select
                     value={connection.selectedBranch}
+                    disabled={busy}
                     onChange={(e) => handleBranchChange(e.target.value)}
-                    className="echo-input w-full mt-1 px-2 py-1 text-xs font-mono"
+                    className="echo-input w-full mt-1 px-2 py-1 text-xs font-mono disabled:opacity-50"
                   >
                     {connection.branches.map((b) => (
                       <option key={b} value={b}>{b}</option>
@@ -265,8 +273,9 @@ export function GitHubPage() {
                     </span>
                     <button
                       type="button"
+                      disabled={busy}
                       onClick={handleToggleWebhook}
-                      className="text-[11px] font-bold text-[var(--echo-accent)] underline cursor-pointer"
+                      className="text-[11px] font-bold text-[var(--echo-accent)] underline cursor-pointer disabled:opacity-50"
                     >
                       Toggle
                     </button>
